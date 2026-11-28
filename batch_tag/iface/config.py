@@ -2,6 +2,7 @@
 
 PRODUCT = {
   "name": "Batch Tag",
+  "scope": "local",
   "slug": "batch-tag",
   "pkg": "batch_tag",
   "cn": "批次流向",
