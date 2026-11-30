@@ -2,10 +2,10 @@
 {% block title %}记录 · {{ p.name }}{% endblock %}
 {% block body %}
 <main class="shell narrow">
-  <section class="hero small"><span class="rule">{{ p.kicker }}</span><h1>所有处理记录</h1><p class="deck">每条记录都保留输入和结果，可打开复核或重新导出。</p></section>
+  <section class="hero small"><span class="rule">{{ p.kicker }}</span><h1>所有处理记录</h1><p class="deck">工作台快照和旧版 CSV 记录都保留；打开一条可继续追踪、补录或导出。</p></section>
   <section class="pad">
     {% if records %}
-      <div class="record-list">{% for r in records %}<a class="record-row" href="/app/records/{{ r.id }}"><b>{{ r.summary }}</b><span>{{ r.created_at[:16].replace('T',' ') }}</span><em>{{ r.status }}</em></a>{% endfor %}</div>
+      <div class="record-list">{% for r in records %}<a class="record-row" href="{{ r.href }}"><b>{{ r.query or r.summary }}</b><span>{{ r.summary[:40] }} · {{ r.created_at[:16].replace('T',' ') }} · {{ '工作台' if r.kind == 'session' else '旧版 CSV' }}</span><em>{{ r.status }}</em></a>{% endfor %}</div>
     {% else %}<p class="empty">还没有记录。</p>{% endif %}
   </section>
 </main>

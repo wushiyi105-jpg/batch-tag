@@ -1,5 +1,20 @@
 # 变更记录
 
+## 0.1.3 · 2026-11-30
+
+- 工作台从“单次 CSV 清单”升级为完整批次追踪：原料批次 → 混批 → 成品 → 出货去向。
+- 新增 `domain/trace.py`：种子台账、批号唯一/日期/数量校验、混批投入与产出一致性、出货指向已建档成品；追踪未知批号返回 `未登记` 而不是 400。
+- 新增 `report_state`：页面、CSV、Markdown 共用同一份影响范围结果；空单号、空客户、缺失出货都保留为断点。
+- 新增工作台 session：`/app/sample`、`/app/blank`、`/app/sessions/{id}`、补录原料/混批/去向、报告与下载路由。
+- 新增 revision 校验：每个表单提交带 `base_revision`，旧页面返回 409，不静默覆盖新数据。
+- 新增工作台待办：未连混批的原料、无有效出货的成品、空单号去向。
+- 新增页面：`workbench.html`、`session.html`、`report.html`、`not_found.html`、`landing.html`、`list.html`；导航改为“追踪台”。
+- 保留 v0.1.1 的 `/app/run` CSV 入口与旧记录详情，作为兼容路径。
+- 视觉：纸感台账、批次流向树、窄屏纵向流向；桌面 1280、390 手机、360 窄屏重新适配。
+- 测试从 9 条扩到 24 条：种子追踪、未知批号、空台账、混批/去向校验、完整链路、revision 409、CSV/Markdown 与旧版兼容。
+- 新增 16 张 Edge + Playwright 证据截图、4 份实际导出文件和 `assets/evidence/batch-tag-v0.1.3-ui.json`。
+- 边界：真实用户试用 0、真实模型连接 0；截图是 CSS 视口下的浏览器证据，不是实体手机或真实客户批次。
+
 ## 0.1.1 · 2026-11-29
 
 - 新增独立模型设置页 `/app/settings/ai`：OpenAI 兼容 Base URL、模型名、Key；Key 以 Fernet 密文本机保存，页面只显示末四位。

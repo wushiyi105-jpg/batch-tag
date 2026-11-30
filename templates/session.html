@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}追踪 · {{ query or p.name }}{% endblock %}
+{% block body %}
+<main class="shell">
+  <section class="session-hero">
+    <div>
+      <a class="backlink" href="/app">← 追踪台</a>
+      <span class="rule">{{ p.kicker }} · 工作台 {{ rec.id }}</span>
+      <h1>{{ query or '空白台账' }} <span class="status-badge {{ 'bad' if trace and (trace.status == 'partial' or trace.status == 'no_record') else 'good' }}">{{ trace.status_label if trace else '空白台账' }}</span></h1>
+      <p class="deck">{% if report %}{{ report.summary }}{% else %}先录第一批原料，再登记混批和成品。{% endif %}</p>
+    </div>
+    <form class="trace-form" method="post" action="/app/sessions/{{ rec.id }}/trace">
+      <label for="lot-select">从原料批号追</label>
+      <div class="trace-control">
+        <select id="lot-select" name="lot" {% if not state.raw_lots %}disabled{% endif %}>
+          {% for raw in state.raw_lots %}<option value="{{ raw.id }}" {% if raw.id == query %}selected{% endif %}>{{ raw.id }} · {{ raw.item }}</option>{% endfor %}
+        </select>
+        <button class="btn" type="submit" {% if not state.raw_lots %}disabled{% endif %}>追踪</button>
+      </div>
+    </form>
+  </section>
+
+  {% if notice %}<div class="alert ok standalone">{{ notice }}</div>{% endif %}
+  {% if error %}<div class="alert standalone">{{ error }}</div>{% endif %}
+
+  <div class="workspace trace-workspace">
+    <section class="pad">
+      <div class="section-head">
+        <div><span class="eyebrow">流向树</span><h2>原料 → 混批 → 成品 → 出货</h2></div>
+        <span class="revision">revision {{ revision }}</span>
+      </div>
+      {% if trace %}
+        <div class="flow-tree">
+          <div class="flow-origin">
+            <span class="node-tag">原料</span>
+            <b>{{ trace.raw.id }}</b>
+            <span>{{ trace.raw.item }} · {{ trace.raw.qty }} {{ trace.raw.unit }}</span>
+            <small>{{ trace.raw.supplier or '供应商未填' }} · 接收 {{ trace.raw.received_on }}</small>
+          </div>
+          {% for run in trace.runs %}
+            <div class="flow-step"><span>投入</span><i>↓</i></div>
+            <div class="flow-run">
+              <span class="node-tag mix">混批 {{ run.id }}</span>
+              <b>{{ run.date }}</b>
+              <div class="input-tags">{% for inp in run.inputs %}<span>{{ inp.lot }} · {{ inp.qty }} {{ inp.unit }}</span>{% endfor %}</div>
+            </div>
+            <div class="flow-step"><span>产出</span><i>↓</i></div>
+            {% for finished in trace.finished %}
+              {% if finished.run_id == run.id %}
+                <div class="flow-finished {{ 'missing' if finished.dispatch_status != 'complete' else '' }}">
+                  <span class="node-tag finished">成品</span>
+                  <b>{{ finished.id }}</b>
+                  <span>{{ finished.item }} · {{ finished.qty }} {{ finished.unit }}</span>
+                  <small>{{ finished.status_label }}</small>
+                  {% if finished.dispatches %}
+                    {% for line in finished.dispatches %}
+                      <div class="dispatch-line {{ 'missing' if not line.order else '' }}">
+                        <span class="node-tag">出货</span>
+                        {% if line.order %}<b>{{ line.order }}</b><span>{{ line.customer or '客户未填' }} · {{ line.qty }} {{ line.unit }}{% if line.shipped_on %} · {{ line.shipped_on }}{% endif %}</span>
+                        {% else %}<b>{{ line.id }} 待补</b><span>单号为空；从右侧补录。</span>{% endif %}
+                      </div>
+                    {% endfor %}
+                  {% else %}
+                    <div class="dispatch-line missing"><span class="node-tag">断点</span><b>没有出货记录</b><span>补登记成品去向，报告会刷新。</span></div>
+                  {% endif %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          {% else %}
+            <div class="flow-empty"><span class="node-tag bad">断点</span><b>没有生产关联</b><span>原料已录，但还没有混批和成品；从下方登记一次混批。</span></div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="flow-empty"><span class="node-tag bad">空白</span><b>还没有可追踪的原料</b><span>先在下方「录原料批号」建立第一条台账。</span></div>
+      {% endif %}
+    </section>
+
+    <aside class="side trace-side">
+      {% if trace %}
+        <span class="eyebrow">本次影响</span>
+        <div class="metrics vertical">{% for m in trace.metrics %}<div class="metric {{ m.tone }}"><span>{{ m.label }}</span><b>{{ m.value }}</b></div>{% endfor %}</div>
+        <span class="eyebrow block">断点与补录</span>
+        {% if trace.breakpoints %}
+          <div class="break-list">
+          {% for b in trace.breakpoints %}
+            <div class="break-row">
+              <b>{{ b.lot }}</b>
+              <span>{{ b.message }}</span>
+              {% for d in state.dispatches %}
+                {% if d.finished_lot == b.lot and not d.order %}
+                  <button class="text-btn" type="button" data-dispatch-id="{{ d.id }}" data-finished="{{ b.lot }}" data-lot="{{ query }}">补这条去向 →</button>
+                {% endif %}
+              {% endfor %}
+              <button class="text-btn" type="button" data-new-dispatch="1" data-finished="{{ b.lot }}" data-lot="{{ query }}">新登记去向 →</button>
+            </div>
+          {% endfor %}
+          </div>
+        {% else %}
+          <p class="empty">这条链路没有断点。可以继续导出影响范围。</p>
+        {% endif %}
+        <div class="actionline stack">
+          <a class="btn" href="/app/sessions/{{ rec.id }}/report?lot={{ query|urlencode }}">打开影响范围报告</a>
+          <a class="btn ghost" href="/app/sessions/{{ rec.id }}/report.csv?lot={{ query|urlencode }}">导出 CSV</a>
+          <a class="btn ghost" href="/app/sessions/{{ rec.id }}/report.md?lot={{ query|urlencode }}">导出 Markdown</a>
+        </div>
+      {% else %}
+        <p class="empty">空白台账没有指标。先录一条原料批号。</p>
+      {% endif %}
+      <a class="side-link" href="/app/records">全部记录 →</a>
+    </aside>
+  </div>
+
+  <section class="pad data-panel">
+    <div class="section-head"><div><span class="eyebrow">台账</span><h2>已登记的批次与去向</h2></div><span class="muted">{{ state.raw_lots|length }} 原料 · {{ state.runs|length }} 混批 · {{ state.finished_lots|length }} 成品</span></div>
+    <div class="table-columns">
+      <div>
+        <h3>原料批次</h3>
+        <div class="mini-table"><table><thead><tr><th>批号</th><th>物料</th><th>数量</th><th>接收</th></tr></thead><tbody>
+          {% for raw in state.raw_lots %}<tr><td><code>{{ raw.id }}</code></td><td>{{ raw.item }}</td><td>{{ raw.qty }} {{ raw.unit }}</td><td>{{ raw.received_on }}</td></tr>{% else %}<tr><td colspan="4" class="empty">还没有原料。</td></tr>{% endfor %}
+        </tbody></table></div>
+        <p class="fine scroll-hint">左右滑动看完整列 →</p>
+      </div>
+      <div>
+        <h3>混批与成品</h3>
+        <div class="mini-table"><table><thead><tr><th>混批</th><th>投入</th><th>成品</th><th>产量</th></tr></thead><tbody>
+          {% for run in state.runs %}<tr><td><code>{{ run.id }}</code><br><span class="muted">{{ run.date }}</span></td><td>{% for inp in run.inputs %}{{ inp.lot }} {{ inp.qty }}{{ inp.unit }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td><code>{{ run.output_lot }}</code><br>{{ run.output_item }}</td><td>{{ run.output_qty }} {{ run.output_unit }}</td></tr>{% else %}<tr><td colspan="4" class="empty">还没有混批。</td></tr>{% endfor %}
+        </tbody></table></div>
+        <p class="fine scroll-hint">左右滑动看完整列 →</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="pad entry-panel">
+    <div class="section-head"><div><span class="eyebrow">补录入口</span><h2>把断点补成可核实的链路</h2></div><span class="muted">每次提交都会校验 revision，旧页面不会覆盖新数据。</span></div>
+    <div class="entry-grid">
+      <details class="entry-card">
+        <summary>录原料批号 <span>+</span></summary>
+        <form method="post" action="/app/sessions/{{ rec.id }}/lot" class="entry-form">
+          <input type="hidden" name="base_revision" value="{{ revision }}">
+          <label>原料批号<input name="lot" required placeholder="R-YYYYMMDD-A"></label>
+          <label>物料<input name="item" required placeholder="高筋面粉"></label>
+          <div class="two-col"><label>接收日期<input name="received_on" type="date" required></label><label>数量<input name="qty" type="number" step="0.01" min="0.01" required placeholder="25"></label></div>
+          <div class="two-col"><label>单位<input name="unit" value="kg"></label><label>供应商<input name="supplier" placeholder="北仓面粉"></label></div>
+          <label>备注<input name="note" placeholder="开袋、冷链或异常"></label>
+          <button class="btn" type="submit">保存原料批号</button>
+        </form>
+      </details>
+
+      <details class="entry-card">
+        <summary>登记一次混批 <span>+</span></summary>
+        <form method="post" action="/app/sessions/{{ rec.id }}/run" class="entry-form">
+          <input type="hidden" name="base_revision" value="{{ revision }}">
+          <input type="hidden" name="lot_query" value="{{ query }}">
+          <div class="two-col"><label>混批号<input name="run_id" required placeholder="M-YYYYMMDD-01"></label><label>日期<input name="date" type="date" required></label></div>
+          <div class="two-col"><label>投入批号 1<input name="input_lot_1" required list="raw-lot-list" placeholder="R-..."></label><label>投入量 1<input name="input_qty_1" type="number" step="0.01" min="0.01" required placeholder="18"></label></div>
+          <div class="two-col"><label>投入批号 2（可选）<input name="input_lot_2" list="raw-lot-list" placeholder="R-..."></label><label>投入量 2<input name="input_qty_2" type="number" step="0.01" min="0.01" placeholder="6"></label></div>
+          <label>投入单位<input name="input_unit" value="kg"></label>
+          <div class="two-col"><label>成品批号<input name="output_lot" required placeholder="F-YYYYMMDD-..."></label><label>成品品名<input name="output_item" required placeholder="全麦面包"></label></div>
+          <div class="two-col"><label>产量<input name="output_qty" type="number" step="0.01" min="0.01" required placeholder="96"></label><label>成品单位<input name="output_unit" value="个"></label></div>
+          <label>备注<input name="note" placeholder="混批批次或损耗说明"></label>
+          <button class="btn" type="submit">保存混批关联</button>
+        </form>
+      </details>
+
+      <details class="entry-card" id="dispatch-entry">
+        <summary>登记 / 补录成品去向 <span>+</span></summary>
+        <form method="post" action="/app/sessions/{{ rec.id }}/dispatch" class="entry-form" id="dispatch-form">
+          <input type="hidden" name="base_revision" value="{{ revision }}">
+          <input type="hidden" name="lot_query" value="{{ query }}">
+          <input type="hidden" name="dispatch_id" id="dispatch-id" value="">
+          <label>成品批号<select name="finished_lot" id="dispatch-finished" required>{% for finished in state.finished_lots %}<option value="{{ finished.id }}">{{ finished.id }} · {{ finished.item }}</option>{% endfor %}</select></label>
+          <div class="two-col"><label>出货单号（可空）<input name="order" id="dispatch-order" placeholder="ORD-1001"></label><label>客户<input name="customer" id="dispatch-customer" placeholder="青禾便利店"></label></div>
+          <div class="two-col"><label>数量<input name="qty" id="dispatch-qty" type="number" step="0.01" min="0" placeholder="80"></label><label>出货日期<input name="shipped_on" type="date"></label></div>
+          <div class="two-col"><label>单位<input name="unit" value="个"></label><label>备注<input name="note" placeholder="冷链、余量或补单"></label></div>
+          <p class="fine">出货单号留空会保留为「去向未登记」，报告里继续列为断点。</p>
+          <button class="btn" type="submit">保存成品去向</button>
+        </form>
+      </details>
+    </div>
+    <datalist id="raw-lot-list">{% for raw in state.raw_lots %}<option value="{{ raw.id }}">{{ raw.item }}</option>{% endfor %}</datalist>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const entry = document.getElementById('dispatch-entry');
+  const form = document.getElementById('dispatch-form');
+  if (!entry || !form) return;
+  const fill = (button) => {
+    entry.open = true;
+    form.querySelector('[name="dispatch_id"]').value = button.dataset.dispatchId || '';
+    form.querySelector('[name="finished_lot"]').value = button.dataset.finished || '';
+    const order = form.querySelector('[name="order"]');
+    if (order) { order.value = ''; order.focus(); }
+    entry.scrollIntoView({behavior: 'smooth', block: 'center'});
+  };
+  document.querySelectorAll('[data-dispatch-id], [data-new-dispatch]').forEach(button => {
+    button.addEventListener('click', () => fill(button));
+  });
+})();
+</script>
+{% endblock %}

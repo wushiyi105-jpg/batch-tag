@@ -1,0 +1,2 @@
+raw_lot,raw_item,run_id,produced_on,finished_lot,finished_item,finished_qty,finished_unit,order,customer,dispatch_qty,shipped_on,status
+R-261120-A,高筋面粉,M-261122-01,2026-11-22,F-261122-BREAD,全麦面包,96,个,ORD-1001,青禾便利店,80,2026-11-23,已登记

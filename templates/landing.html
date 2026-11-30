@@ -7,17 +7,23 @@
     <h1>{{ p.headline }}</h1>
     <p class="deck">{{ p.deck }}</p>
     <div class="steps">{% for step in p.steps %}<span><b>0{{ loop.index }}</b>{{ step }}</span>{% endfor %}</div>
-    <div class="cta-row"><a class="btn" href="/app">{{ p.action }}</a><a class="btn ghost" href="/app">打开工作台</a></div>
+    <div class="cta-row">
+      <form method="post" action="/app/sample"><button class="btn" type="submit">打开样例工作台</button></form>
+      <a class="btn ghost" href="/app">从批号追踪</a>
+    </div>
+    <p class="fine">本地单机；数据留在本机，不把样例当成客户批次。</p>
   </section>
+
   <section class="proof">
     <span class="eyebrow">真实样例的结果</span>
     <h2>{{ sample.title }}</h2>
     <p>{{ sample.summary }}</p>
     <div class="metrics">{% for m in sample.metrics %}<div class="metric {{ m.tone }}"><span>{{ m.label }}</span><b>{{ m.value }}</b></div>{% endfor %}</div>
-    {% for section in sample.sections[:1] %}
-      <div class="mini-table"><table><thead><tr>{% for c in section.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>{% for row in section.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
-    {% endfor %}
-    <p class="fine">这是本地种子数据的实际输出，不是效果图。</p>
+    <div class="proof-flow">
+      <span><b>R-261120-A</b><small>高筋面粉</small></span><i>→</i><span><b>M-261122-01</b><small>一次混批</small></span><i>→</i><span><b>F-261122-BREAD</b><small>面包 96 个</small></span><i>→</i><span><b>ORD-1001</b><small>青禾便利店</small></span>
+    </div>
+    {% if sample.rows %}<div class="mini-table"><table><thead><tr><th>成品批号</th><th>客户</th><th>出货数量</th><th>状态</th></tr></thead><tbody><tr><td>{{ sample.rows[0][4] }}</td><td>{{ sample.rows[0][9] }}</td><td>{{ sample.rows[0][10] }} {{ sample.rows[0][7] }}</td><td>{{ sample.rows[0][12] }}</td></tr></tbody></table></div>{% endif %}
+    <p class="fine">这是本地种子数据的实际输出，不是效果图。样例里另有一条蛋糕去向未登记，打开工作台可补录。</p>
   </section>
 </main>
 {% endblock %}

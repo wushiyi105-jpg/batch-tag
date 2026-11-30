@@ -1,11 +1,11 @@
 [project]
 name = "batch-tag"
-version = "0.1.1"
-description = "采购批次流向：对齐采购单与送货单，按箱规换算并导出差异。"
+version = "0.1.3"
+description = "批次流向：登记原料、混批、成品与出货去向，从一个批号追到影响范围并补录断点。"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-authors = [{name = "shiyi"}]
+authors = [{name = "大钊"}]
 dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn>=0.30,<1",

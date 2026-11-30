@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}影响范围 · {{ query }}{% endblock %}
+{% block body %}
+<main class="shell report-shell">
+  <section class="report-head">
+    <div>
+      <a class="backlink" href="/app/sessions/{{ rec.id }}?lot={{ query|urlencode }}">← 回到追踪工作台</a>
+      <span class="rule">影响范围报告 · revision {{ revision }}</span>
+      <h1>{{ result.title }}</h1>
+      <p class="deck">{{ result.summary }}</p>
+    </div>
+    <span class="status-badge {{ 'bad' if result.status == 'partial' or result.status == 'no_record' else 'good' }}">{{ result.status_label }}</span>
+  </section>
+
+  <section class="report-toolbar">
+    <div class="metrics">{% for m in result.metrics %}<div class="metric {{ m.tone }}"><span>{{ m.label }}</span><b>{{ m.value }}</b></div>{% endfor %}</div>
+    <div class="actionline">
+      <a class="btn" href="/app/sessions/{{ rec.id }}/report.csv?lot={{ query|urlencode }}">导出 CSV</a>
+      <a class="btn ghost" href="/app/sessions/{{ rec.id }}/report.md?lot={{ query|urlencode }}">导出 Markdown</a>
+      <button class="btn ghost" type="button" onclick="window.print()">打印</button>
+    </div>
+  </section>
+
+  <div class="report-grid">
+    <section class="pad">
+      <div class="section-head"><div><span class="eyebrow">逐批核对</span><h2>成品与去向</h2></div><span class="muted">共 {{ result.rows|length }} 条影响行</span></div>
+      <div class="mini-table"><table><thead><tr>{% for c in result.sections[0].columns %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>
+        {% for row in result.sections[0].rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="9" class="empty">没有成品记录。</td></tr>{% endfor %}
+      </tbody></table></div>
+      <p class="fine scroll-hint">左右滑动看完整列 →</p>
+      {% if result.rows %}<p class="fine">出货数量单位与成品单位一致；空值在导出中显示为「（空）」，不会被省略。</p>{% endif %}
+    </section>
+
+    <aside class="side">
+      <span class="eyebrow">断点与下一步</span>
+      {% if result.trace and result.trace.breakpoints %}
+        <div class="break-list">{% for b in result.trace.breakpoints %}<div class="break-row"><b>{{ b.lot }}</b><span>{{ b.message }}</span><em>{{ b.action }}</em></div>{% endfor %}</div>
+      {% else %}<p class="empty">当前链路没有断点。</p>{% endif %}
+      <div class="actionline stack">
+        <a class="btn ghost" href="/app/sessions/{{ rec.id }}?lot={{ query|urlencode }}">回工作台补录</a>
+        <a class="btn ghost" href="/app/records">查看全部记录</a>
+      </div>
+    </aside>
+  </div>
+
+  <section class="pad provenance">
+    <div class="section-head"><div><span class="eyebrow">可追溯范围</span><h2>这份报告从哪里来</h2></div><span class="muted">{{ rec.created_at[:16].replace('T',' ') }}</span></div>
+    <p>起点为原料批号 <code>{{ query }}</code>，沿已登记混批关系向下追踪；成品行与出货行来自当前台账快照。报告中的空单号、空客户和缺失出货记录都保留为断点，不做推断。</p>
+    <p class="fine">下载文件由同一份结果生成；本次记录的 revision 为 {{ revision }}。</p>
+  </section>
+</main>
+{% endblock %}

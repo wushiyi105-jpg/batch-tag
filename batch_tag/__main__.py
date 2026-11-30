@@ -8,7 +8,7 @@ from batch_tag.adapters.db import init_db
 from batch_tag.app.service import execute
 from batch_tag.iface.config import PRODUCT
 
-app = typer.Typer(help="Batch Tag：采购批次流向")
+app = typer.Typer(help="Batch Tag：原料批次流向与影响范围")
 
 
 @app.command()

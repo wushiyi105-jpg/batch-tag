@@ -4,7 +4,8 @@ from __future__ import annotations
 import csv
 import io
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import FastAPI, Form, Request
@@ -12,11 +13,12 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from batch_tag.adapters.db import init_db, store
+from batch_tag.adapters.db import RevisionConflict, init_db, store
 from batch_tag.adapters.model_api import OpenAICompatibleClient
 from batch_tag.app.assistant import generate_draft
-from batch_tag.app.service import execute
+from batch_tag.app.service import apply_dispatch, apply_lot, apply_run, create_session, execute, result_for, trace_for
 from batch_tag.domain.reconcile import DomainError
+from batch_tag.domain.trace import empty_state, outstanding, seed_state
 from batch_tag.iface.config import PRODUCT
 from batch_tag.iface.settings_store import SettingsError, SettingsStore
 from batch_tag.ports.model_client import ModelClient, ModelError
@@ -24,7 +26,7 @@ from batch_tag.ports.model_client import ModelClient, ModelError
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_PATH = ROOT / "data" / "settings.json"
 SLUG = PRODUCT.get("slug") or PRODUCT.get("repo") or "batch-tag"
-KIND = PRODUCT.get("kind") or SLUG
+KIND = "batch-tag-session"
 settings_store = SettingsStore(SETTINGS_PATH)
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
 TEMPLATES.env.globals["p"] = PRODUCT
@@ -62,58 +64,228 @@ def _save_draft(text: str) -> dict[str, Any]:
     return draft
 
 
-def values(request: Request) -> dict[str, str]:
-    return {name: request.query_params.get(name, "") for name in request.query_params}
+def _session(record_id: str) -> dict[str, Any] | None:
+    rec = store.get(record_id)
+    if rec is None or rec["kind"] != KIND:
+        return None
+    return rec
+
+
+def _state(rec: dict[str, Any]) -> dict[str, Any]:
+    fields = rec.get("fields") or {}
+    state = fields.get("state") if isinstance(fields, dict) else None
+    return state if isinstance(state, dict) else empty_state()
+
+
+def _first_lot(state: dict[str, Any]) -> str:
+    return state["raw_lots"][0]["id"] if state.get("raw_lots") else ""
+
+
+def _session_view(request: Request, record_id: str, query: str = "", error: str = "", notice: str = "",
+                  status_code: int = 200) -> HTMLResponse:
+    rec = _session(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    state = _state(rec)
+    query = (query or _first_lot(state)).strip()
+    trace = trace_for(state, query) if query else None
+    report = result_for(state, query) if query else None
+    return TEMPLATES.TemplateResponse(request, "session.html", {
+        "rec": rec,
+        "state": state,
+        "trace": trace,
+        "report": report,
+        "outstanding": outstanding(state),
+        "query": query,
+        "values": {"lot": query},
+        "revision": int((rec.get("fields") or {}).get("revision", 1)),
+        "error": error,
+        "notice": notice,
+    }, status_code=status_code)
+
+
+def _draft_from_query(request: Request) -> dict[str, Any] | None:
+    draft_id = request.query_params.get("draft")
+    if not draft_id:
+        return None
+    rec = store.get(draft_id)
+    return rec if rec and rec["kind"] == "assistant-draft" else None
+
+
+def _draft_values(request: Request) -> dict[str, str]:
+    draft = _draft_from_query(request)
+    return draft["fields"] if draft else {}
+
+
+def _after_action(record_id: str, request: Request, mutate: Callable[[dict[str, Any], Any], dict[str, Any]],
+                  next_lot: Callable[[Any], str]) -> HTMLResponse | RedirectResponse:
+    rec = _session(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    form = getattr(request.state, "batch_form", None)
+    if form is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "表单读取失败"}, status_code=400)
+    state = _state(rec)
+    current_revision = int((rec.get("fields") or {}).get("revision", 1))
+    expected = int(str(form.get("base_revision") or current_revision))
+    query = str(form.get("lot_query") or "").strip() or _first_lot(state)
+    try:
+        next_state = mutate(state, form)
+    except DomainError as exc:
+        return _session_view(request, record_id, query, str(exc), status_code=400)
+    result = result_for(next_state, next_lot(form) or query or _first_lot(next_state))
+    try:
+        store.update(record_id, expected, result["status"], {"state": next_state}, result)
+    except RevisionConflict as exc:
+        return _session_view(request, record_id, query,
+                             f"页面已更新（{exc.current}），请刷新后再提交。", status_code=409)
+    except KeyError:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    return RedirectResponse(
+        f"/app/sessions/{record_id}?lot={quote(next_lot(form) or query or _first_lot(next_state))}",
+        status_code=303,
+    )
+
+
+async def _form(request: Request) -> Any:
+    form = await request.form()
+    request.state.batch_form = form
+    return form
 
 
 @app.get("/", response_class=HTMLResponse)
 def landing(request: Request):
-    sample = execute(PRODUCT["sample"])["result"]
-    return TEMPLATES.TemplateResponse(request, "landing.html", {"sample": sample})
+    state = seed_state()
+    sample = result_for(state, "R-261120-A")
+    return TEMPLATES.TemplateResponse(request, "landing.html", {"sample": sample, "outstanding": outstanding(state)})
 
 
 @app.get("/app", response_class=HTMLResponse)
 def workbench(request: Request):
-    draft = None
-    vals = {}
-    draft_id = request.query_params.get("draft")
-    if draft_id:
-        rec = store.get(draft_id)
-        if rec and rec["kind"] == "assistant-draft":
-            draft = rec
-            vals = rec["fields"]
-    return TEMPLATES.TemplateResponse(request, "index.html", {
-        "values": vals, "records": store.list("batch-tag", 6), "draft": draft, "error": None,
+    session_id = request.query_params.get("session", "").strip()
+    if session_id:
+        return _session_view(request, session_id, request.query_params.get("lot", ""))
+    state = seed_state()
+    sample = result_for(state, "R-261120-A")
+    return TEMPLATES.TemplateResponse(request, "workbench.html", {
+        "sample": sample,
+        "outstanding": outstanding(state),
+        "records": store.list(KIND, 6),
+        "draft": _draft_from_query(request),
+        "values": _draft_values(request),
+        "error": None,
     })
 
 
-@app.post("/app/run")
-async def run_product(request: Request):
+@app.post("/app/sample")
+async def sample_session(request: Request):
+    data = create_session(seed_state())
+    store.save(KIND, data["status"], data["fields"], data["result"], data["id"])
+    return RedirectResponse(f"/app/sessions/{data['id']}?lot={quote(data['result']['query'])}", status_code=303)
+
+
+@app.post("/app/blank")
+async def blank_session(request: Request):
+    data = create_session(empty_state())
+    store.save(KIND, data["status"], data["fields"], data["result"], data["id"])
+    return RedirectResponse(f"/app/sessions/{data['id']}", status_code=303)
+
+
+@app.get("/app/sessions/{record_id}", response_class=HTMLResponse)
+def session_page(request: Request, record_id: str):
+    return _session_view(request, record_id, request.query_params.get("lot", ""))
+
+
+@app.post("/app/sessions/{record_id}/trace")
+async def trace_session(request: Request, record_id: str):
     form = await request.form()
-    fields = {}
-    for item in PRODUCT["fields"]:
-        name = item["name"]
-        if item.get("type") == "file":
-            upload = form.get(name)
-            if upload and getattr(upload, "filename", ""):
-                fields[name] = {"filename": upload.filename, "size": 0}
-            else:
-                fields[name] = ""
-        else:
-            fields[name] = str(form.get(name, ""))
-    try:
-        data = execute(fields)
-        store.save("batch-tag", data["status"], data["fields"], data["result"], data["id"])
-    except DomainError as exc:
-        return TEMPLATES.TemplateResponse(request, "index.html", {
-            "values": fields, "records": store.list("batch-tag", 6), "draft": None, "error": str(exc),
-        }, status_code=400)
-    return RedirectResponse(f"/app/records/{data['id']}", status_code=303)
+    rec = _session(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    query = str(form.get("lot") or "").strip()
+    if not query:
+        return _session_view(request, record_id, "", "请选择一个原料批号", status_code=400)
+    return RedirectResponse(f"/app/sessions/{record_id}?lot={quote(query)}", status_code=303)
+
+
+@app.post("/app/sessions/{record_id}/lot")
+async def add_lot_route(request: Request, record_id: str):
+    await _form(request)
+    return _after_action(record_id, request, lambda state, form: apply_lot(state, dict(form)),
+                         lambda form: str(form.get("lot") or ""))
+
+
+@app.post("/app/sessions/{record_id}/run")
+async def add_run_route(request: Request, record_id: str):
+    await _form(request)
+    return _after_action(record_id, request, lambda state, form: apply_run(state, dict(form)),
+                         lambda form: str(form.get("lot_query") or ""))
+
+
+@app.post("/app/sessions/{record_id}/dispatch")
+async def add_dispatch_route(request: Request, record_id: str):
+    await _form(request)
+    return _after_action(record_id, request,
+                         lambda state, form: apply_dispatch(state, dict(form), str(form.get("dispatch_id") or "")),
+                         lambda form: str(form.get("lot_query") or ""))
+
+
+@app.get("/app/sessions/{record_id}/report", response_class=HTMLResponse)
+def report_page(request: Request, record_id: str):
+    rec = _session(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    state = _state(rec)
+    query = (request.query_params.get("lot") or _first_lot(state)).strip()
+    if not query:
+        return _session_view(request, record_id, "", "先录原料批号，才有影响范围。", status_code=400)
+    result = result_for(state, query)
+    return TEMPLATES.TemplateResponse(request, "report.html", {
+        "rec": rec, "result": result, "report": result, "trace": result.get("trace"),
+        "query": query, "revision": int((rec.get("fields") or {}).get("revision", 1)),
+    })
+
+
+@app.get("/app/sessions/{record_id}/report.csv", response_class=PlainTextResponse)
+def report_csv(request: Request, record_id: str):
+    rec = _session(record_id)
+    if rec is None:
+        return PlainTextResponse("记录不存在", status_code=404)
+    state = _state(rec)
+    query = request.query_params.get("lot") or _first_lot(state)
+    if not query:
+        return PlainTextResponse("记录没有原料批号", status_code=400)
+    result = result_for(state, query)
+    return PlainTextResponse(result["artifact"]["content"], media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{record_id}-batch-impact.csv"'})
+
+
+@app.get("/app/sessions/{record_id}/report.md", response_class=PlainTextResponse)
+def report_md(request: Request, record_id: str):
+    rec = _session(record_id)
+    if rec is None:
+        return PlainTextResponse("记录不存在", status_code=404)
+    state = _state(rec)
+    query = request.query_params.get("lot") or _first_lot(state)
+    if not query:
+        return PlainTextResponse("记录没有原料批号", status_code=400)
+    result = result_for(state, query)
+    return PlainTextResponse(_markdown(result), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{record_id}-batch-impact.md"'})
 
 
 @app.get("/app/records", response_class=HTMLResponse)
 def record_list(request: Request):
-    return TEMPLATES.TemplateResponse(request, "list.html", {"records": store.list("batch-tag", 40)})
+    sessions = store.list(KIND, 30)
+    legacy = store.list("batch-tag", 30)
+    for item in sessions:
+        item["href"] = f"/app/sessions/{item['id']}"
+        item["kind"] = "session"
+    for item in legacy:
+        item["href"] = f"/app/records/{item['id']}"
+        item["kind"] = "legacy"
+    records = sorted(sessions + legacy, key=lambda item: item["created_at"], reverse=True)[:40]
+    return TEMPLATES.TemplateResponse(request, "list.html", {"records": records})
 
 
 @app.get("/app/records/{record_id}.md", response_class=PlainTextResponse)
@@ -121,7 +293,7 @@ def export_md(record_id: str):
     rec = store.get(record_id)
     if rec is None:
         return PlainTextResponse("记录不存在", status_code=404)
-    return PlainTextResponse(_markdown(rec), media_type="text/markdown; charset=utf-8",
+    return PlainTextResponse(_markdown(rec["result"]), media_type="text/markdown; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{record_id}.md"'})
 
 
@@ -146,15 +318,42 @@ def export_csv(record_id: str):
 def record_detail(request: Request, record_id: str):
     rec = store.get(record_id)
     if rec is None:
-        return PlainTextResponse("记录不存在", status_code=404)
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "记录不存在"}, status_code=404)
+    if rec["kind"] == KIND:
+        return RedirectResponse(f"/app/sessions/{record_id}", status_code=303)
     return TEMPLATES.TemplateResponse(request, "record.html", {"rec": rec})
 
 
-def _markdown(rec: dict[str, Any]) -> str:
-    lines = [f"# {rec['result']['title']}", "", rec["result"]["summary"], ""]
-    for m in rec["result"].get("metrics", []):
+@app.post("/app/run")
+async def run_legacy(request: Request):
+    form = await request.form()
+    fields = {}
+    for item in PRODUCT["fields"]:
+        name = item["name"]
+        if item.get("type") == "file":
+            upload = form.get(name)
+            if upload and getattr(upload, "filename", ""):
+                fields[name] = {"filename": upload.filename, "size": 0}
+            else:
+                fields[name] = ""
+        else:
+            fields[name] = str(form.get(name, ""))
+    try:
+        data = execute(fields)
+        store.save("batch-tag", data["status"], data["fields"], data["result"], data["id"])
+    except DomainError as exc:
+        return TEMPLATES.TemplateResponse(request, "workbench.html", {
+            "sample": result_for(seed_state(), "R-261120-A"), "outstanding": outstanding(seed_state()),
+            "records": store.list(KIND, 6), "draft": None, "values": fields, "error": str(exc),
+        }, status_code=400)
+    return RedirectResponse(f"/app/records/{data['id']}", status_code=303)
+
+
+def _markdown(result: dict[str, Any]) -> str:
+    lines = [f"# {result['title']}", "", result["summary"], ""]
+    for m in result.get("metrics", []):
         lines.append(f"- **{m['label']}**：{m['value']}")
-    for section in rec["result"].get("sections", []):
+    for section in result.get("sections", []):
         lines += ["", f"## {section['heading']}"]
         if section.get("type") == "table":
             lines.append("| " + " | ".join(section["columns"]) + " |")
@@ -237,5 +436,3 @@ def delete_ai_key():
 @app.get("/help", response_class=HTMLResponse)
 def help_page(request: Request):
     return TEMPLATES.TemplateResponse(request, "help.html", {})
-
-

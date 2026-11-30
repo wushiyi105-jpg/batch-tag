@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}追踪台 · {{ p.name }}{% endblock %}
+{% block body %}
+<main class="shell">
+  <section class="hero small">
+    <span class="rule">{{ p.kicker }}</span>
+    <h1>{{ p.headline }}</h1>
+    <p class="deck">{{ p.deck }}</p>
+    <div class="steps">{% for step in p.steps %}<span><b>0{{ loop.index }}</b>{{ step }}</span>{% endfor %}</div>
+  </section>
+
+  <section class="pulse" aria-label="样例台账概览">
+    <div><b>3</b><span>原料批次</span></div>
+    <div><b>2</b><span>混批</span></div>
+    <div><b>2</b><span>成品批号</span></div>
+    <div class="bad"><b>1</b><span>去向待补</span></div>
+    <p>样例组织：北仓面粉、牧场黄油、南仓砂糖 → 两次混批 → 面包与蛋糕；蛋糕去向未登记。</p>
+  </section>
+
+  <div class="workspace">
+    <section class="pad">
+      <div class="section-head">
+        <div><span class="eyebrow">当前任务</span><h2>从批号追踪</h2></div>
+        <span class="pill {{ 'bad' if sample.status == 'partial' else 'good' }}">{{ sample.status_label }}</span>
+      </div>
+      <p class="lede">{{ sample.summary }}</p>
+      <div class="metrics">{% for m in sample.metrics %}<div class="metric {{ m.tone }}"><span>{{ m.label }}</span><b>{{ m.value }}</b></div>{% endfor %}</div>
+      <div class="proof-strip">
+        <div class="flow-mini">
+          <span class="node raw">R-261120-A<br><small>高筋面粉 25 kg</small></span><i>→</i>
+          <span class="node mix">M-261122-01<br><small>面粉 18 kg + 黄油 6 kg</small></span><i>→</i>
+          <span class="node finished">F-261122-BREAD<br><small>全麦面包 96 个</small></span><i>→</i>
+          <span class="node shipping">ORD-1001<br><small>青禾便利店 80 个</small></span>
+        </div>
+        <p class="fine">这是种子台账的实跑输出，不是效果图；追踪页会按同一份数据树展开。</p>
+      </div>
+      <div class="actionline">
+        <form method="post" action="/app/sample"><button class="btn" type="submit">打开样例工作台</button></form>
+        <form method="post" action="/app/blank"><button class="btn ghost" type="submit">新建空白台账</button></form>
+        <a class="btn ghost" href="/app/assistant">让 AI 帮我填</a>
+      </div>
+    </section>
+
+    <aside class="side">
+      <span class="eyebrow">当前需要处理</span>
+      <div class="task-list">
+        <div class="task-row"><b>待补去向</b><span>1 条</span><em>蛋糕出货单为空</em></div>
+        <div class="task-row"><b>未连混批</b><span>0 条</span><em>三个原料都已连上</em></div>
+        <div class="task-row"><b>已核实成品</b><span>1 个</span><em>面包出货已登记</em></div>
+      </div>
+      <a class="side-link" href="/app/records">全部记录 →</a>
+      <span class="eyebrow block">最近工作台</span>
+      {% if records %}
+        {% for r in records %}
+          <a class="recent" href="/app/sessions/{{ r.id }}"><b>{{ r.query or r.summary[:48] }}</b><span>{{ r.summary[:30] }} · {{ r.created_at[:16].replace('T',' ') }}</span></a>
+        {% endfor %}
+      {% else %}<p class="empty">还没有工作台。先打开样例或新建空白台账。</p>{% endif %}
+    </aside>
+  </div>
+
+  {% if error %}<div class="alert standalone">{{ error }}</div>{% endif %}
+  {% if draft %}<div class="draftbar standalone">已带入 AI 助手草稿；确认字段后再导入。<a href="/app">清掉</a></div>{% endif %}
+
+  <details class="legacy panel">
+    <summary>旧版 CSV 清单入口（兼容 v0.1.1）</summary>
+    <form method="post" action="/app/run" enctype="multipart/form-data" class="legacy-form">
+      {% for f in p.fields %}
+        <label class="field"><span>{{ f.label }}</span><textarea name="{{ f.name }}" rows="{{ f.rows|default(4) }}" placeholder="{{ f.placeholder|default('') }}">{{ values.get(f.name,'') }}</textarea></label>
+      {% endfor %}
+      <div class="actionline"><button class="btn ghost" type="submit">按旧版清单追踪</button></div>
+    </form>
+  </details>
+</main>
+{% endblock %}

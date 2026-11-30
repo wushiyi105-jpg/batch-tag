@@ -1,27 +1,47 @@
-# UI 证据
+# UI 证据 · v0.1.3
 
-本仓 8 张真实浏览器截图，均由 Playwright 驱动 Chrome、按 CSS 视口尺寸截取。
+16 张真实浏览器截图，由 Playwright 驱动 Microsoft Edge 无头模式、按 CSS 视口尺寸截取。截图是桌面浏览器下的视口证据，不是实体手机、真机或真实用户。
 
-| 文件 | 视口 | 页面 |
+## 截图清单
+
+| 文件 | 视口 | 页面 / 状态 |
 | --- | --- | --- |
-| `assets/shots/batch-tag-landing-1280.png` | 1280×900 | 落地页 |
-| `assets/shots/batch-tag-workbench-1280.png` | 1280×900 | 工作台 |
-| `assets/shots/batch-tag-workbench-768.png` | 768×900 | 工作台 |
-| `assets/shots/batch-tag-workbench-390.png` | 390×900 | 工作台 |
-| `assets/shots/batch-tag-workbench-360.png` | 360×900 | 工作台 |
-| `assets/shots/batch-tag-result-1280.png` | 1280×900 | 结果详情 |
-| `assets/shots/batch-tag-result-390.png` | 390×900 | 结果详情 |
-| `assets/shots/batch-tag-settings-390.png` | 390×900 | 设置 |
+| `assets/shots/batch-tag-v0.1.3-landing-1280.png` | 1280×900 | 落地页，种子样例 |
+| `assets/shots/batch-tag-v0.1.3-workbench-1280.png` | 1280×900 | 追踪台，待办与最近工作台 |
+| `assets/shots/batch-tag-v0.1.3-session-verified-1280.png` | 1280×900 | 工作台，R-261120-A 已核实 |
+| `assets/shots/batch-tag-v0.1.3-session-partial-1280.png` | 1280×900 | 工作台，R-261121-C 部分记录 + 1 断点 |
+| `assets/shots/batch-tag-v0.1.3-blank-1280.png` | 1280×900 | 空白台账 |
+| `assets/shots/batch-tag-v0.1.3-stale-409-1280.png` | 1280×900 | 旧页面提交，409「页面已更新（2）」 |
+| `assets/shots/batch-tag-v0.1.3-entry-dispatch-1280.png` | 1280×900 | 去向补录表单展开，revision 3 |
+| `assets/shots/batch-tag-v0.1.3-session-complete-1280.png` | 1280×900 | 空白台账走完三步，revision 4，已核实 |
+| `assets/shots/batch-tag-v0.1.3-report-complete-1280.png` | 1280×900 | 完整链路报告 |
+| `assets/shots/batch-tag-v0.1.3-report-seed-1280.png` | 1280×900 | 种子影响范围报告 |
+| `assets/shots/batch-tag-v0.1.3-workbench-390.png` | 390×844 | 追踪台手机单列 |
+| `assets/shots/batch-tag-v0.1.3-session-partial-390.png` | 390×844 | 部分记录工作台手机单列 |
+| `assets/shots/batch-tag-v0.1.3-report-seed-390.png` | 390×844 | 种子报告手机单列 |
+| `assets/shots/batch-tag-v0.1.3-workbench-360.png` | 360×800 | 窄屏追踪台 |
+| `assets/shots/batch-tag-v0.1.3-duplicate-400-390.png` | 390×844 | 重复批号 400，错误留在表单上方 |
+| `assets/shots/batch-tag-v0.1.3-focus-390x520.png` | 390×520 | 去向表单聚焦，输入框 3px 焦点环 |
 
 ## 已核对的交互
 
-- 工作台点「填入样例」后提交，落结果页；同一份结果供页面与 CSV / Markdown 导出。
-- 结果页保留输入回看、异常清单和导出按钮。
-- 设置页显示身份、默认单位与模型 Key 掩码；保存路径为 `data/settings.json`。
-- 360 / 390 下主按钮 48px 高，表格可横滑，正文不横向溢出。
+- 落地页 → 样例工作台：真实 303 跳转，种子流向、指标和报告同源。
+- 切换原料批号：`R-261120-A` 已核实；`R-261121-C` 部分记录、1 断点。
+- 空白台账 → 录原料 → 登记混批 → 登记去向：revision 1→2→3→4，最终 `已核实`、断点 0。
+- 旧页面提交：409「页面已更新（2），请刷新后再提交」，新数据未被覆盖。
+- 重复原料批号：400「原料批号重复：R-261120-A」，错误用文字显示。
+- 导出：种子 CSV 2 行、完整链路 CSV 含 `ORD-UI-01`；Markdown 含 `R-UI-01`。
+- 所有 16 张截图的 `scrollWidth <= clientWidth`，页面无横向溢出；表格横滑提示在手机显示。
+- 手机主操作按钮实测 48px 高；桌面去向提交按钮 46px。
+
+## 证据文件
+
+- `assets/evidence/batch-tag-v0.1.3-ui.json`：截图哈希、尺寸、交互检查、导出哈希。
+- `assets/evidence/batch-tag-v0.1.3-seed-impact.csv` / `.md`：种子报告实际导出。
+- `assets/evidence/batch-tag-v0.1.3-complete-impact.csv` / `.md`：完整链路实际导出。
 
 ## 未覆盖
 
-- 真实用户试用、真实模型连接、弱网和手机键盘展开仍需实测。
-> **v0.1.1 证据边界**：本文件中的截图来自 v0.1.0 主布局，仅用于产品结构参考；v0.1.1 新增的模型设置页与 AI 助手页尚未重截。不要把旧截图当作 v0.1.1 的 UI 验收证据。真实模型连接和真实用户试用均未进行。
-
+- 真实用户试用 0、真实客户批次 0、真实模型连接 0。
+- 实体手机、实体平板、弱网、系统键盘展开、触控手势尚未实测。
+- 截图中的手机宽高由浏览器 CSS 视口模拟，不能当作真机证据。

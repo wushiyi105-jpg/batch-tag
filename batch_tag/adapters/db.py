@@ -1,7 +1,9 @@
 """SQLite 适配器。业务层不导入这里。"""
 from __future__ import annotations
 
+import json
 import os
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,13 +30,28 @@ class Record(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class RevisionConflict(Exception):
+    """页面提交的 revision 已过时；服务端不静默覆盖。"""
+
+    def __init__(self, current: int) -> None:
+        self.current = current
+        super().__init__(f"当前 revision={current}")
+
+
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(f"sqlite:///{DB_PATH}", future=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, class_=Session)
 
 
 def init_db() -> None:
-    Base.metadata.create_all(engine)
+    """用 Alembic 建/升级 schema；重复启动不会因 records 已存在而失败。"""
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{DB_PATH}")
+    command.upgrade(cfg, "head")
 
 
 class SqlStore:
@@ -49,13 +66,42 @@ class SqlStore:
             if row is None:
                 return None
             return {"id": row.id, "kind": row.kind, "status": row.status, "fields": row.fields,
-                    "result": row.result, "created_at": row.created_at.isoformat()}
+                    "result": row.result, "created_at": row.created_at.isoformat(),
+                    "updated_at": row.updated_at.isoformat()}
+
+    def update(self, record_id: str, expected_revision: int, status: str,
+               fields: dict[str, Any], result: dict[str, Any]) -> int:
+        """在 SQLite IMMEDIATE 锁内比较 revision，再写整个快照。"""
+        conn = sqlite3.connect(str(DB_PATH), timeout=8, isolation_level=None)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT fields FROM records WHERE id = ?", (record_id,)).fetchone()
+            if row is None:
+                conn.rollback()
+                raise KeyError(record_id)
+            current_fields = json.loads(row["fields"])
+            current = int(current_fields.get("revision", 0))
+            if current != expected_revision:
+                conn.rollback()
+                raise RevisionConflict(current)
+            next_fields = dict(fields)
+            next_fields["revision"] = current + 1
+            conn.execute(
+                "UPDATE records SET status = ?, fields = ?, result = ?, updated_at = ? WHERE id = ?",
+                (status, json.dumps(next_fields, ensure_ascii=False), json.dumps(result, ensure_ascii=False),
+                 datetime.now(timezone.utc).isoformat(), record_id),
+            )
+            conn.commit()
+            return current + 1
+        finally:
+            conn.close()
 
     def list(self, kind: str, limit: int = 20) -> list[dict[str, Any]]:
         with SessionLocal() as db:
             rows = db.scalars(select(Record).where(Record.kind == kind).order_by(Record.created_at.desc()).limit(limit)).all()
-            return [{"id": r.id, "status": r.status, "summary": r.result.get("summary", ""),
-                     "created_at": r.created_at.isoformat()} for r in rows]
+            return [{"id": r.id, "kind": r.kind, "status": r.status, "summary": r.result.get("summary", ""),
+                     "query": r.result.get("query", ""), "created_at": r.created_at.isoformat()} for r in rows]
 
 
 store = SqlStore()

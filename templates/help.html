@@ -4,10 +4,25 @@
 <main class="shell narrow">
   <section class="hero small"><span class="rule">帮助</span><h1>怎么开始，失败了怎么找回</h1></section>
   <section class="pad prose">
-    <h3>三步</h3><ol><li>在工作台点「填入样例」，先看一遍结果。</li><li>换成自己的真实单据；错误会指出哪一列、哪一行。</li><li>打开记录页导出 CSV 或 Markdown，带走差异单。</li></ol>
-    <h3>数据在哪</h3><p>默认在 <code>data/{{ p.repo }}.db</code>；可用环境变量改路径。导出的文件由记录页生成，不额外复制隐私字段。</p>
-    <h3>模型没接入</h3><p>AI 助手会退回本地规则建议；所有结果都能在手工表单里改完再保存。模型 Key 由使用者自己配置。</p>
-    <h3>支持</h3><p>在 GitHub 仓开 Issue，附上记录 ID 和复现输入；不要贴 Key 或隐私原文。</p>
+    <h3>四步</h3>
+    <ol>
+      <li>在追踪台打开样例工作台，先看一遍原料 → 混批 → 成品 → 出货。</li>
+      <li>新建空白台账，先录原料，再登记混批，最后补成品去向。</li>
+      <li>在右上角选择一个原料批号追踪；断点会列在右侧，点「补这条去向」直接填。</li>
+      <li>打开影响范围报告，导出 CSV 或 Markdown，或打印带走。</li>
+    </ol>
+    <h3>数据在哪</h3>
+    <p>默认在 <code>data/batch-tag.db</code>；可用环境变量 <code>BATCH_TAG_DB</code> 改路径。导出的文件与页面使用同一份结果，不额外复制隐私字段。</p>
+    <h3>页面提示「页面已更新」</h3>
+    <p>说明另一个页面已经改过这份台账。刷新当前页面，再按最新 revision 提交；旧页面不会覆盖新数据。</p>
+    <h3>模型没接入</h3>
+    <p>AI 助手会明确说明未配置或调用失败，并保留原文，不会用本地规则假装模型。字段可以手填；模型 Key 由使用者自己配置，页面只显示末四位。</p>
+    <h3>旧版 CSV 入口</h3>
+    <p>追踪台底部的「旧版 CSV 清单入口」仍兼容 v0.1.1。旧记录在记录列表里标为「旧版 CSV」，可以继续查看和导出。</p>
+    <h3>支持</h3>
+    <p>在 GitHub 仓开 Issue，附上记录 ID 和复现输入；不要贴 Key 或隐私原文。</p>
+    <h3 id="project-author">作者与联系</h3>
+    <p>大钊 · GitHub <a href="https://github.com/wushiyi105-jpg">@wushiyi105-jpg</a> · <a href="tel:+8617382987315">17382987315</a></p>
   </section>
 </main>
 {% endblock %}

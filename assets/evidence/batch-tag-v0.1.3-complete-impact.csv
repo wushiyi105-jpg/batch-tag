@@ -1,0 +1,2 @@
+raw_lot,raw_item,run_id,produced_on,finished_lot,finished_item,finished_qty,finished_unit,order,customer,dispatch_qty,shipped_on,status
+R-UI-01,高筋面粉,M-UI-01,2026-11-30,F-UI-01,全麦面包,40,个,ORD-UI-01,青禾便利店,40,2026-11-30,已登记
