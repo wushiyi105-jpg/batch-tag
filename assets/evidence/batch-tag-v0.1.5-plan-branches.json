@@ -1,0 +1,58 @@
+{
+  "version": "v0.1.5",
+  "generated_at": "2026-12-01T21:30:09.611350+00:00",
+  "model": "local deterministic decision class; not a language model",
+  "cases": [
+    {
+      "name": "with_breakpoint",
+      "query": "R-261121-C",
+      "plan_calls": [
+        {
+          "after": "trace_context",
+          "observed_breakpoint_count": 1,
+          "action": "breakpoints"
+        },
+        {
+          "after": "breakpoints",
+          "observed_count": 1,
+          "action": "disposition_basis"
+        },
+        {
+          "after": "disposition_basis",
+          "action": "finish"
+        }
+      ],
+      "tool_names": [
+        "trace_context",
+        "breakpoints",
+        "disposition_basis",
+        "finish"
+      ],
+      "stop_reason": "finished",
+      "second_plan_input_last_tool": "trace_context",
+      "second_plan_input_breakpoint_count": 1,
+      "tool_result_visible_to_planner": true,
+      "memo_has_pending_notice": true
+    },
+    {
+      "name": "clean",
+      "query": "R-261120-A",
+      "plan_calls": [
+        {
+          "after": "trace_context",
+          "observed_breakpoint_count": 0,
+          "action": "finish"
+        }
+      ],
+      "tool_names": [
+        "trace_context",
+        "finish"
+      ],
+      "stop_reason": "finished",
+      "second_plan_input_last_tool": "trace_context",
+      "second_plan_input_breakpoint_count": 0,
+      "tool_result_visible_to_planner": true,
+      "memo_has_pending_notice": false
+    }
+  ]
+}

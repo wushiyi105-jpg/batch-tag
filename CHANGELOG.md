@@ -1,5 +1,18 @@
 # 变更记录
 
+## 0.1.5 · 2026-12-02
+
+- 新增 AI 批次复核：`/app/sessions/{id}/review`、`/app/reviews/{id}`，从当前原料批号读取成品、混批、去向和断点。
+- 新增四个只读工具 `trace_context`、`impact_edges`、`breakpoints`、`disposition_basis`；先读摘要，有断点读断点与处置依据，无断点直接结束；最多 5 步，不开放任意 SQL/文件路径。
+- 新增判断：风险等级、影响类型、理由、可定位引用和待核实；空单号、空客户和缺失出货记录保留为断点，不写成已出货。
+- 新增解释：受影响成品、产量/已出货/未出货、可放行范围和待补资料。
+- 新增处置备忘录：可编辑、保存、导出 Markdown；保存带 `expected_revision`，旧页面返回 409，首版保留、本次编辑回填，可直接再次保存。
+- 新增引用解析：`summary`、`metric:`、`raw:`、`run:`、`finished:`、`dispatch:`、`breakpoint:`、`tool:`；无法定位的来源进入待核实。
+- 新增四个提示词 `batch-tag_plan.md`、`_judge.md`、`_explain.md`、`_generate.md`，模型适配器新增对应方法。
+- 新增 4 条测试：空单号不计已出货、完整复核与 409 恢复、同决策器按真实工具结果分支、无效引用进入待核实；总测试 33 条。
+- 新增 6 张 Edge + Playwright 截图（确认、1280 复核、保存、409、恢复、390 手机）和 `assets/evidence/batch-tag-v0.1.5-plan-branches.json`。
+- 边界：UI 证据使用本地 OpenAI 兼容测试桩，不是语言模型；未接真实模型、真实文件上传、条码扫描或外部 WMS/ERP。
+
 ## 0.1.4 · 2026-12-01
 
 - 新增新版追踪台 AI 草稿：`/app/sessions/{id}/assistant` 接收原文和目标表单（原料/混批/成品去向），按白名单提取候选并保存草稿。
