@@ -84,7 +84,7 @@ uv run alembic upgrade head
 - `pytest` 33/33 通过，覆盖种子追踪、未知批号、空台账、补录、revision 409、报告导出、旧 CSV 兼容、AI 草稿三张表单映射、确认拦截、类型/工作台不匹配、AI 复核判断/解释/生成、空单号不计已出货、引用过滤和同决策器分支。
 - 6 张 v0.1.5 Edge + Playwright 截图，桌面 1280、手机 390；全部无页面横向溢出。截图是浏览器视口证据，不是实体手机或真实用户。
 - 实际导出 `assets/evidence/batch-tag-v0.1.5-review.md`（1,497 bytes，SHA-256 `e3135cf2…`）；分支证据 `batch-tag-v0.1.5-plan-branches.json` 记录 `breakpoint_count=1 → breakpoints → disposition_basis` 与 `=0 → finish`。
-- v0.1.5 master CI `46749682614` / job `143009000214` success，artifact `15541123476`，JUnit 33/33、0 failures；tag/Release 证据见 `docs/V0.1.5-VERIFICATION.md`。
+- v0.1.5 master CI `46749682614` / job `143009000214` success，artifact `15541123476`，JUnit 33/33、0 failures；文档/证据 CI `46750113868` / job `143010559018` success；tag/Release 证据见 `docs/V0.1.5-VERIFICATION.md`。
 
 ## 已知边界
 

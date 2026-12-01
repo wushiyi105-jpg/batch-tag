@@ -14,7 +14,7 @@ v0.1.5 在 v0.1.4 的 AI 字段草稿之上，新增可复核、可保存、可�
 
 - 33/33 测试通过；JUnit 0 failures / 0 errors / 0 skipped。
 - `ruff check .` 通过；`mypy batch_tag` 21 个源文件 0 问题。
-- master CI `46749682614` / job `143009000214` success；artifact `15541123476`。
+- master CI `46749682614` / job `143009000214` success；artifact `15541123476`；文档/证据 CI `46750113868` / job `143010559018` success。
 - 6 张 Edge + Playwright 截图，1280/390 无横向溢出；409 与恢复保存均有证据。
 - 分支证据：`R-261121-C`（1 个断点）走完整工具链，`R-261120-A`（0 个断点）直接结束；`breakpoint_count` 来自真实工具返回。
 

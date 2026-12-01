@@ -67,7 +67,7 @@ Batch Tag 的 AI 复核面向“一个原料批号已经产出了哪些成品、
 - 本地测试：33/33，覆盖待登记断点、空出货不计已出货、判断/解释/生成、引用过滤、旧 revision 409、同决策器分支。
 - UI：6 张 Edge + Playwright 截图，1280/390 无横向溢出；409 页保留旧页面编辑。
 - 分支：`assets/evidence/batch-tag-v0.1.5-plan-branches.json`，同一决策器在 `breakpoint_count=1` 时走 `breakpoints → disposition_basis`，在 `=0` 时直接 `finish`。
-- CI：master run `46749682614` / job `143009000214`，artifact `15541123476`，JUnit 33/33、0 failures、0 errors。
+- CI：master run `46749682614` / job `143009000214`，artifact `15541123476`，JUnit 33/33、0 failures、0 errors；文档/证据 run `46750113868` / job `143010559018` success。
 
 ## 7. 边界
 
