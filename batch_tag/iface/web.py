@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -15,16 +16,16 @@ from fastapi.templating import Jinja2Templates
 
 from batch_tag.adapters.db import RevisionConflict, init_db, store
 from batch_tag.adapters.model_api import OpenAICompatibleClient
-from batch_tag.app.assistant import generate_draft
+from batch_tag.app.assistant import generate_draft, generate_trace_draft
 from batch_tag.app.service import apply_dispatch, apply_lot, apply_run, create_session, execute, result_for, trace_for
 from batch_tag.domain.reconcile import DomainError
 from batch_tag.domain.trace import empty_state, outstanding, seed_state
-from batch_tag.iface.config import PRODUCT
+from batch_tag.iface.config import PRODUCT, TRACE_TARGETS
 from batch_tag.iface.settings_store import SettingsError, SettingsStore
 from batch_tag.ports.model_client import ModelClient, ModelError
 
 ROOT = Path(__file__).resolve().parents[2]
-SETTINGS_PATH = ROOT / "data" / "settings.json"
+SETTINGS_PATH = Path(os.getenv("BATCH_TAG_SETTINGS", str(ROOT / "data" / "settings.json")))
 SLUG = PRODUCT.get("slug") or PRODUCT.get("repo") or "batch-tag"
 KIND = "batch-tag-session"
 settings_store = SettingsStore(SETTINGS_PATH)
@@ -53,6 +54,15 @@ def build_model_client(config: dict[str, str]) -> ModelClient:
     )
 
 
+def build_trace_model_client(config: dict[str, str]) -> ModelClient:
+    return OpenAICompatibleClient(
+        config["base_url"],
+        config["model"],
+        config["api_key"],
+        ROOT / "prompts" / f"{SLUG}_trace_extract.md",
+    )
+
+
 def _save_draft(text: str) -> dict[str, Any]:
     config = settings_store.ai_config()
     if config is None:
@@ -61,6 +71,20 @@ def _save_draft(text: str) -> dict[str, Any]:
     draft_id = uuid4().hex[:12]
     store.save("assistant-draft", "draft", draft["fields"], draft, draft_id)
     draft["draft_id"] = draft_id
+    return draft
+
+
+def _save_trace_draft(text: str, target: str, session_id: str) -> dict[str, Any]:
+    if target not in TRACE_TARGETS:
+        raise SettingsError("未知的追踪台表单类型")
+    config = settings_store.ai_config()
+    if config is None:
+        raise SettingsError("尚未保存完整的 Base URL、模型名和 Key")
+    draft = generate_trace_draft(text, build_trace_model_client(config), target, TRACE_TARGETS, config["model"])
+    draft_id = uuid4().hex[:12]
+    draft["draft_id"] = draft_id
+    draft["session_id"] = session_id
+    store.save("assistant-draft", "draft", draft["fields"], draft, draft_id)
     return draft
 
 
@@ -82,7 +106,7 @@ def _first_lot(state: dict[str, Any]) -> str:
 
 
 def _session_view(request: Request, record_id: str, query: str = "", error: str = "", notice: str = "",
-                  status_code: int = 200) -> HTMLResponse:
+                  status_code: int = 200, ai_text: str = "", ai_target: str = "") -> HTMLResponse:
     rec = _session(record_id)
     if rec is None:
         return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
@@ -90,6 +114,9 @@ def _session_view(request: Request, record_id: str, query: str = "", error: str 
     query = (query or _first_lot(state)).strip()
     trace = trace_for(state, query) if query else None
     report = result_for(state, query) if query else None
+    draft = _draft_from_query(request)
+    if draft is not None and draft.get("target") not in TRACE_TARGETS:
+        draft = None
     return TEMPLATES.TemplateResponse(request, "session.html", {
         "rec": rec,
         "state": state,
@@ -101,6 +128,12 @@ def _session_view(request: Request, record_id: str, query: str = "", error: str 
         "revision": int((rec.get("fields") or {}).get("revision", 1)),
         "error": error,
         "notice": notice,
+        "draft": draft,
+        "draft_values": (draft or {}).get("form_values", {}),
+        "draft_target": (draft or {}).get("target", ""),
+        "ai": settings_store.ai_view(),
+        "ai_text": ai_text,
+        "ai_target": ai_target or (draft or {}).get("target", "") or "raw",
     }, status_code=status_code)
 
 
@@ -109,7 +142,11 @@ def _draft_from_query(request: Request) -> dict[str, Any] | None:
     if not draft_id:
         return None
     rec = store.get(draft_id)
-    return rec if rec and rec["kind"] == "assistant-draft" else None
+    if rec is None or rec["kind"] != "assistant-draft":
+        return None
+    merged = dict(rec)
+    merged.update(rec.get("result") or {})
+    return merged
 
 
 def _draft_values(request: Request) -> dict[str, str]:
@@ -151,6 +188,26 @@ async def _form(request: Request) -> Any:
     form = await request.form()
     request.state.batch_form = form
     return form
+
+
+def _ai_confirmation_error(request: Request, expected_target: str, session_id: str) -> str:
+    form = getattr(request.state, "batch_form", None)
+    if form is None:
+        return "表单读取失败"
+    draft_id = str(form.get("draft_id") or "").strip()
+    if not draft_id:
+        return ""
+    rec = store.get(draft_id)
+    if rec is None or rec["kind"] != "assistant-draft":
+        return "AI 草稿不存在；请重新生成后再提交。"
+    payload = rec.get("result") or {}
+    if payload.get("session_id") != session_id:
+        return "AI 草稿不属于当前工作台；请重新生成。"
+    if payload.get("target") != expected_target:
+        return "AI 草稿类型与当前表单不一致；请重新带入。"
+    if str(form.get("confirm_ai") or "") != "1":
+        return "请先核对 AI 草稿字段，并勾选确认后再保存。"
+    return ""
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -196,6 +253,25 @@ def session_page(request: Request, record_id: str):
     return _session_view(request, record_id, request.query_params.get("lot", ""))
 
 
+@app.post("/app/sessions/{record_id}/assistant")
+async def session_assistant(request: Request, record_id: str, text: str = Form(""), target: str = Form("raw"),
+                            lot_query: str = Form("")):
+    if _session(record_id) is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    try:
+        draft = _save_trace_draft(text, target, record_id)
+    except SettingsError as exc:
+        return _session_view(request, record_id, lot_query, str(exc), status_code=400, ai_text=text, ai_target=target)
+    except ModelError as exc:
+        return _session_view(request, record_id, lot_query, exc.message, status_code=400, ai_text=text, ai_target=target)
+    suffix = f"&draft={draft['draft_id']}"
+    if lot_query.strip():
+        suffix = f"?lot={quote(lot_query.strip())}{suffix}"
+    else:
+        suffix = f"?{suffix.lstrip('&')}"
+    return RedirectResponse(f"/app/sessions/{record_id}{suffix}", status_code=303)
+
+
 @app.post("/app/sessions/{record_id}/trace")
 async def trace_session(request: Request, record_id: str):
     form = await request.form()
@@ -211,6 +287,9 @@ async def trace_session(request: Request, record_id: str):
 @app.post("/app/sessions/{record_id}/lot")
 async def add_lot_route(request: Request, record_id: str):
     await _form(request)
+    confirmation_error = _ai_confirmation_error(request, "raw", record_id)
+    if confirmation_error:
+        return _session_view(request, record_id, "", confirmation_error, status_code=400)
     return _after_action(record_id, request, lambda state, form: apply_lot(state, dict(form)),
                          lambda form: str(form.get("lot") or ""))
 
@@ -218,6 +297,9 @@ async def add_lot_route(request: Request, record_id: str):
 @app.post("/app/sessions/{record_id}/run")
 async def add_run_route(request: Request, record_id: str):
     await _form(request)
+    confirmation_error = _ai_confirmation_error(request, "run", record_id)
+    if confirmation_error:
+        return _session_view(request, record_id, "", confirmation_error, status_code=400)
     return _after_action(record_id, request, lambda state, form: apply_run(state, dict(form)),
                          lambda form: str(form.get("lot_query") or ""))
 
@@ -225,6 +307,9 @@ async def add_run_route(request: Request, record_id: str):
 @app.post("/app/sessions/{record_id}/dispatch")
 async def add_dispatch_route(request: Request, record_id: str):
     await _form(request)
+    confirmation_error = _ai_confirmation_error(request, "dispatch", record_id)
+    if confirmation_error:
+        return _session_view(request, record_id, "", confirmation_error, status_code=400)
     return _after_action(record_id, request,
                          lambda state, form: apply_dispatch(state, dict(form), str(form.get("dispatch_id") or "")),
                          lambda form: str(form.get("lot_query") or ""))
@@ -327,13 +412,14 @@ def record_detail(request: Request, record_id: str):
 @app.post("/app/run")
 async def run_legacy(request: Request):
     form = await request.form()
-    fields = {}
+    fields: dict[str, Any] = {}
     for item in PRODUCT["fields"]:
         name = item["name"]
         if item.get("type") == "file":
             upload = form.get(name)
-            if upload and getattr(upload, "filename", ""):
-                fields[name] = {"filename": upload.filename, "size": 0}
+            filename = "" if isinstance(upload, str) else getattr(upload, "filename", "")
+            if filename:
+                fields[name] = {"filename": filename, "size": 0}
             else:
                 fields[name] = ""
         else:

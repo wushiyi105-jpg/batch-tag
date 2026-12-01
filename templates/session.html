@@ -130,49 +130,103 @@
     </div>
   </section>
 
+  <section class="pad ai-panel">
+    <div class="section-head">
+      <div><span class="eyebrow">AI 草稿</span><h2>先提取，再核对，再写入</h2></div>
+      <span class="pill {{ 'warn' if draft else '' }}">{{ (draft.target_label ~ ' · 待确认') if draft else '不自动提交' }}</span>
+    </div>
+    <div class="ai-grid">
+      <form method="post" action="/app/sessions/{{ rec.id }}/assistant" class="entry-form ai-form">
+        <input type="hidden" name="lot_query" value="{{ query }}">
+        <label>要填哪张表
+          <select name="target">
+            <option value="raw" {% if ai_target == 'raw' %}selected{% endif %}>原料批号</option>
+            <option value="run" {% if ai_target == 'run' %}selected{% endif %}>混批关联</option>
+            <option value="dispatch" {% if ai_target == 'dispatch' %}selected{% endif %}>成品去向</option>
+          </select>
+        </label>
+        <label>原文
+          <textarea name="text" rows="5" required placeholder="把批次单、混批记录或出货备注原文粘在这里">{{ ai_text }}</textarea>
+        </label>
+        <div class="actionline">
+          <button class="btn" type="submit">提取字段草稿</button>
+          <span class="fine">模型只提候选；保存仍走下方原表单和 revision 校验。</span>
+        </div>
+        {% if not ai.configured %}<p class="fine">尚未保存完整的模型设置；也可以直接手动填写下方表单。</p>{% endif %}
+      </form>
+      {% if draft %}
+        <article class="ai-draft-card">
+          <div class="cardhead"><h3>{{ draft.target_label }} · 待确认</h3><a class="textlink" href="/app/sessions/{{ rec.id }}?lot={{ query|urlencode }}">清掉草稿</a></div>
+          <p class="muted">{{ draft.summary }}</p>
+          <div class="tablewrap"><table>
+            <thead><tr><th>字段</th><th>候选值</th><th>状态</th></tr></thead>
+            <tbody>
+            {% for item in draft.field_proposals %}
+              <tr><td>{{ item.label }}<br><span class="muted">{{ item.field }}</span></td><td><pre class="inline">{{ item.value }}</pre></td><td><span class="pill warn">{{ item.status }}</span></td></tr>
+            {% endfor %}
+            </tbody>
+          </table></div>
+          {% if draft.missing %}<div class="notice warn"><b>待补</b><ul>{% for item in draft.missing %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
+          <p class="fine">草稿已带入下方「{{ draft.target_label }}」表单。核对并勾选确认后，才会写入台账。</p>
+        </article>
+      {% else %}
+        <div class="ai-hint">
+          <b>没有草稿</b>
+          <p>粘贴原文并提取后，字段会出现在这里，并带入对应表单；不会自动保存。</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
   <section class="pad entry-panel">
     <div class="section-head"><div><span class="eyebrow">补录入口</span><h2>把断点补成可核实的链路</h2></div><span class="muted">每次提交都会校验 revision，旧页面不会覆盖新数据。</span></div>
     <div class="entry-grid">
-      <details class="entry-card">
+      <details class="entry-card" {% if draft_target == 'raw' %}open{% endif %}>
         <summary>录原料批号 <span>+</span></summary>
         <form method="post" action="/app/sessions/{{ rec.id }}/lot" class="entry-form">
           <input type="hidden" name="base_revision" value="{{ revision }}">
-          <label>原料批号<input name="lot" required placeholder="R-YYYYMMDD-A"></label>
-          <label>物料<input name="item" required placeholder="高筋面粉"></label>
-          <div class="two-col"><label>接收日期<input name="received_on" type="date" required></label><label>数量<input name="qty" type="number" step="0.01" min="0.01" required placeholder="25"></label></div>
-          <div class="two-col"><label>单位<input name="unit" value="kg"></label><label>供应商<input name="supplier" placeholder="北仓面粉"></label></div>
-          <label>备注<input name="note" placeholder="开袋、冷链或异常"></label>
+          {% if draft_target == 'raw' %}<input type="hidden" name="draft_id" value="{{ draft.draft_id }}">{% endif %}
+          <label>原料批号<input name="lot" required placeholder="R-YYYYMMDD-A" value="{{ draft_values.get('lot','') }}"></label>
+          <label>物料<input name="item" required placeholder="高筋面粉" value="{{ draft_values.get('item','') }}"></label>
+          <div class="two-col"><label>接收日期<input name="received_on" type="date" required value="{{ draft_values.get('received_on','') }}"></label><label>数量<input name="qty" type="number" step="0.01" min="0.01" required placeholder="25" value="{{ draft_values.get('qty','') }}"></label></div>
+          <div class="two-col"><label>单位<input name="unit" value="{{ draft_values.get('unit','kg') }}"></label><label>供应商<input name="supplier" placeholder="北仓面粉" value="{{ draft_values.get('supplier','') }}"></label></div>
+          <label>备注<input name="note" placeholder="开袋、冷链或异常" value="{{ draft_values.get('note','') }}"></label>
+          {% if draft_target == 'raw' %}<label class="confirm-line"><input type="checkbox" name="confirm_ai" value="1" required> 我已核对 AI 草稿字段，确认按当前内容写入</label>{% endif %}
           <button class="btn" type="submit">保存原料批号</button>
         </form>
       </details>
 
-      <details class="entry-card">
+      <details class="entry-card" {% if draft_target == 'run' %}open{% endif %}>
         <summary>登记一次混批 <span>+</span></summary>
         <form method="post" action="/app/sessions/{{ rec.id }}/run" class="entry-form">
           <input type="hidden" name="base_revision" value="{{ revision }}">
           <input type="hidden" name="lot_query" value="{{ query }}">
-          <div class="two-col"><label>混批号<input name="run_id" required placeholder="M-YYYYMMDD-01"></label><label>日期<input name="date" type="date" required></label></div>
-          <div class="two-col"><label>投入批号 1<input name="input_lot_1" required list="raw-lot-list" placeholder="R-..."></label><label>投入量 1<input name="input_qty_1" type="number" step="0.01" min="0.01" required placeholder="18"></label></div>
-          <div class="two-col"><label>投入批号 2（可选）<input name="input_lot_2" list="raw-lot-list" placeholder="R-..."></label><label>投入量 2<input name="input_qty_2" type="number" step="0.01" min="0.01" placeholder="6"></label></div>
-          <label>投入单位<input name="input_unit" value="kg"></label>
-          <div class="two-col"><label>成品批号<input name="output_lot" required placeholder="F-YYYYMMDD-..."></label><label>成品品名<input name="output_item" required placeholder="全麦面包"></label></div>
-          <div class="two-col"><label>产量<input name="output_qty" type="number" step="0.01" min="0.01" required placeholder="96"></label><label>成品单位<input name="output_unit" value="个"></label></div>
-          <label>备注<input name="note" placeholder="混批批次或损耗说明"></label>
+          {% if draft_target == 'run' %}<input type="hidden" name="draft_id" value="{{ draft.draft_id }}">{% endif %}
+          <div class="two-col"><label>混批号<input name="run_id" required placeholder="M-YYYYMMDD-01" value="{{ draft_values.get('run_id','') }}"></label><label>日期<input name="date" type="date" required value="{{ draft_values.get('date','') }}"></label></div>
+          <div class="two-col"><label>投入批号 1<input name="input_lot_1" required list="raw-lot-list" placeholder="R-..." value="{{ draft_values.get('input_lot_1','') }}"></label><label>投入量 1<input name="input_qty_1" type="number" step="0.01" min="0.01" required placeholder="18" value="{{ draft_values.get('input_qty_1','') }}"></label></div>
+          <div class="two-col"><label>投入批号 2（可选）<input name="input_lot_2" list="raw-lot-list" placeholder="R-..." value="{{ draft_values.get('input_lot_2','') }}"></label><label>投入量 2<input name="input_qty_2" type="number" step="0.01" min="0.01" placeholder="6" value="{{ draft_values.get('input_qty_2','') }}"></label></div>
+          <label>投入单位<input name="input_unit" value="{{ draft_values.get('input_unit','kg') }}"></label>
+          <div class="two-col"><label>成品批号<input name="output_lot" required placeholder="F-YYYYMMDD-..." value="{{ draft_values.get('output_lot','') }}"></label><label>成品品名<input name="output_item" required placeholder="全麦面包" value="{{ draft_values.get('output_item','') }}"></label></div>
+          <div class="two-col"><label>产量<input name="output_qty" type="number" step="0.01" min="0.01" required placeholder="96" value="{{ draft_values.get('output_qty','') }}"></label><label>成品单位<input name="output_unit" value="{{ draft_values.get('output_unit','个') }}"></label></div>
+          <label>备注<input name="note" placeholder="混批批次或损耗说明" value="{{ draft_values.get('note','') }}"></label>
+          {% if draft_target == 'run' %}<label class="confirm-line"><input type="checkbox" name="confirm_ai" value="1" required> 我已核对 AI 草稿字段，确认按当前内容写入</label>{% endif %}
           <button class="btn" type="submit">保存混批关联</button>
         </form>
       </details>
 
-      <details class="entry-card" id="dispatch-entry">
+      <details class="entry-card" id="dispatch-entry" {% if draft_target == 'dispatch' %}open{% endif %}>
         <summary>登记 / 补录成品去向 <span>+</span></summary>
         <form method="post" action="/app/sessions/{{ rec.id }}/dispatch" class="entry-form" id="dispatch-form">
           <input type="hidden" name="base_revision" value="{{ revision }}">
           <input type="hidden" name="lot_query" value="{{ query }}">
+          {% if draft_target == 'dispatch' %}<input type="hidden" name="draft_id" value="{{ draft.draft_id }}">{% endif %}
           <input type="hidden" name="dispatch_id" id="dispatch-id" value="">
-          <label>成品批号<select name="finished_lot" id="dispatch-finished" required>{% for finished in state.finished_lots %}<option value="{{ finished.id }}">{{ finished.id }} · {{ finished.item }}</option>{% endfor %}</select></label>
-          <div class="two-col"><label>出货单号（可空）<input name="order" id="dispatch-order" placeholder="ORD-1001"></label><label>客户<input name="customer" id="dispatch-customer" placeholder="青禾便利店"></label></div>
-          <div class="two-col"><label>数量<input name="qty" id="dispatch-qty" type="number" step="0.01" min="0" placeholder="80"></label><label>出货日期<input name="shipped_on" type="date"></label></div>
-          <div class="two-col"><label>单位<input name="unit" value="个"></label><label>备注<input name="note" placeholder="冷链、余量或补单"></label></div>
+          <label>成品批号<select name="finished_lot" id="dispatch-finished" required>{% for finished in state.finished_lots %}<option value="{{ finished.id }}" {% if draft_values.get('finished_lot') == finished.id %}selected{% endif %}>{{ finished.id }} · {{ finished.item }}</option>{% endfor %}</select></label>
+          <div class="two-col"><label>出货单号（可空）<input name="order" id="dispatch-order" placeholder="ORD-1001" value="{{ draft_values.get('order','') }}"></label><label>客户<input name="customer" id="dispatch-customer" placeholder="青禾便利店" value="{{ draft_values.get('customer','') }}"></label></div>
+          <div class="two-col"><label>数量<input name="qty" id="dispatch-qty" type="number" step="0.01" min="0" placeholder="80" value="{{ draft_values.get('qty','') }}"></label><label>出货日期<input name="shipped_on" id="dispatch-shipped-on" type="date" value="{{ draft_values.get('shipped_on','') }}"></label></div>
+          <div class="two-col"><label>单位<input name="unit" value="{{ draft_values.get('unit','个') }}"></label><label>备注<input name="note" placeholder="冷链、余量或补单" value="{{ draft_values.get('note','') }}"></label></div>
           <p class="fine">出货单号留空会保留为「去向未登记」，报告里继续列为断点。</p>
+          {% if draft_target == 'dispatch' %}<label class="confirm-line"><input type="checkbox" name="confirm_ai" value="1" required> 我已核对 AI 草稿字段，确认按当前内容写入</label>{% endif %}
           <button class="btn" type="submit">保存成品去向</button>
         </form>
       </details>

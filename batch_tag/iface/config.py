@@ -1,6 +1,8 @@
 """产品配置：文案、字段、样例和主题只在这里改。"""
 
-PRODUCT = {
+from typing import Any
+
+PRODUCT: dict[str, Any] = {
   "name": "Batch Tag",
   "scope": "local",
   "slug": "batch-tag",
@@ -57,5 +59,50 @@ PRODUCT = {
     "font": "system-ui, sans-serif",
     "serif": "Georgia, serif"
   },
-  "layout": "tree"
+  "layout": "tree",
+}
+
+# 新版追踪台三张写入表单的 AI 字段白名单。name 是模型侧键名，form 是对应表单字段。
+TRACE_TARGETS: dict[str, dict[str, Any]] = {
+  "raw": {
+    "label": "原料批号",
+    "fields": [
+      {"name": "raw_lot", "label": "原料批号", "form": "lot", "hint": "R-YYYYMMDD-A"},
+      {"name": "raw_item", "label": "物料", "form": "item", "hint": "高筋面粉"},
+      {"name": "raw_received_on", "label": "接收日期", "form": "received_on", "hint": "YYYY-MM-DD"},
+      {"name": "raw_qty", "label": "数量", "form": "qty", "hint": "25"},
+      {"name": "raw_unit", "label": "单位", "form": "unit", "hint": "kg"},
+      {"name": "raw_supplier", "label": "供应商", "form": "supplier", "hint": "北仓面粉"},
+      {"name": "raw_note", "label": "备注", "form": "note", "hint": "开袋、冷链或异常"},
+    ],
+  },
+  "run": {
+    "label": "混批关联",
+    "fields": [
+      {"name": "run_id", "label": "混批号", "form": "run_id", "hint": "M-YYYYMMDD-01"},
+      {"name": "run_date", "label": "混批日期", "form": "date", "hint": "YYYY-MM-DD"},
+      {"name": "run_input_lot_1", "label": "投入批号 1", "form": "input_lot_1", "hint": "R-..."},
+      {"name": "run_input_qty_1", "label": "投入量 1", "form": "input_qty_1", "hint": "18"},
+      {"name": "run_input_lot_2", "label": "投入批号 2（可选）", "form": "input_lot_2", "hint": "R-..."},
+      {"name": "run_input_qty_2", "label": "投入量 2（可选）", "form": "input_qty_2", "hint": "6"},
+      {"name": "run_input_unit", "label": "投入单位", "form": "input_unit", "hint": "kg"},
+      {"name": "run_output_lot", "label": "成品批号", "form": "output_lot", "hint": "F-..."},
+      {"name": "run_output_item", "label": "成品品名", "form": "output_item", "hint": "全麦面包"},
+      {"name": "run_output_qty", "label": "产量", "form": "output_qty", "hint": "96"},
+      {"name": "run_output_unit", "label": "成品单位", "form": "output_unit", "hint": "个"},
+      {"name": "run_note", "label": "备注", "form": "note", "hint": "混批批次或损耗说明"},
+    ],
+  },
+  "dispatch": {
+    "label": "成品去向",
+    "fields": [
+      {"name": "dispatch_finished_lot", "label": "成品批号", "form": "finished_lot", "hint": "F-..."},
+      {"name": "dispatch_order", "label": "出货单号（可空）", "form": "order", "hint": "ORD-1001"},
+      {"name": "dispatch_customer", "label": "客户", "form": "customer", "hint": "青禾便利店"},
+      {"name": "dispatch_qty", "label": "数量", "form": "qty", "hint": "80"},
+      {"name": "dispatch_shipped_on", "label": "出货日期", "form": "shipped_on", "hint": "YYYY-MM-DD"},
+      {"name": "dispatch_unit", "label": "单位", "form": "unit", "hint": "个"},
+      {"name": "dispatch_note", "label": "备注", "form": "note", "hint": "冷链、余量或补单"},
+    ],
+  },
 }

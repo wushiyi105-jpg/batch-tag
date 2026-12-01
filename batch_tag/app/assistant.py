@@ -46,6 +46,10 @@ def generate_draft(text: str, client: ModelClient, product_fields: list[dict[str
             "source": model_label or "模型输出",
         })
     for item in extraction.missing:
+        if isinstance(item, dict):
+            field = str(item.get("field") or "").strip()
+            if field and field not in allowed:
+                continue
         text_item = _missing_text(item)
         if text_item and text_item not in missing:
             missing.append(text_item)
@@ -66,4 +70,27 @@ def generate_draft(text: str, client: ModelClient, product_fields: list[dict[str
     }
 
 
-__all__ = ["generate_draft", "Extraction"]
+def generate_trace_draft(
+    text: str,
+    client: ModelClient,
+    target: str,
+    targets: dict[str, dict[str, Any]],
+    model_label: str = "",
+) -> dict[str, Any]:
+    """生成追踪台某张表单的候选字段；值只映射到该表单的 name。"""
+    spec = targets.get(target)
+    if spec is None:
+        raise ModelError("target", "未知的追踪台表单类型")
+    draft = generate_draft(text, client, spec["fields"], model_label)
+    form_values: dict[str, str] = {}
+    for item in spec["fields"]:
+        value = draft["fields"].get(str(item["name"]))
+        if value:
+            form_values[str(item["form"])] = value
+    draft["target"] = target
+    draft["target_label"] = str(spec["label"])
+    draft["form_values"] = form_values
+    return draft
+
+
+__all__ = ["generate_draft", "generate_trace_draft", "Extraction"]

@@ -2,7 +2,7 @@
 
 **批次流向。登记原料批次、混批、成品和出货去向；从一个原料批号向下追，断点单独列出，补录后报告立即刷新。**
 
-v0.1.3 不再是单次 CSV 清单，而是一个本地批次追踪工作台：同一份台账快照同时供页面流向树、影响范围报告、CSV 和 Markdown 使用。
+v0.1.4 把 AI 字段草稿接进了新版追踪台：原料、混批、成品去向三张表单都能先提取、再核对、勾选确认后写入；保存仍走原有 revision 校验，旧页面提交不会被 AI 草稿绕过。
 
 ## 真实样例（内置台账）
 
@@ -32,12 +32,14 @@ uv run python -m batch_tag web --port 8000
 3. 登记混批：投入批号必须已在台账，产出批号不能重复，投入和产出不能同批号。
 4. 追一个原料批号：页面沿混批关系展开原料、成品、出货和断点。
 5. 补录去向：已有空单号可直接补；补完报告与导出同步刷新。
-6. 打开影响范围报告，导出 CSV / Markdown，或直接打印。
+6. 需要 AI 时，在工作台粘贴原文，选择“原料 / 混批 / 成品去向”，核对带入的字段并勾选确认，再走同一张表单保存。
+7. 打开影响范围报告，导出 CSV / Markdown，或直接打印。
 
 ## 工作台细节
 
 - **批次流向树**：原料 → 混批 → 成品 → 出货。断点用文字和边框同时标出，不只靠颜色。
 - **revision 校验**：每个表单带 `base_revision`；旧页面提交返回 409，不会覆盖新数据。
+- **AI 草稿**：工作台内选择目标表单，模型只提候选字段；草稿带入对应表单后必须勾选“我已核对”才能提交，服务端再次校验草稿类型和确认标记。
 - **待办**：工作台显示未连混批的原料、无有效出货的成品、空单号去向。
 - **影响范围报告**：以原料批号为起点，列出成品、混批、客户、出货数量、日期和状态；空单号、空客户、缺失出货记录都保留为断点，不做推断。
 - **旧版兼容**：`/app/run` 仍接收 v0.1.1 的 CSV 字段，旧记录继续可在 `/app/records` 查看。
@@ -48,18 +50,18 @@ uv run python -m batch_tag web --port 8000
 | --- | --- | --- |
 | 落地页 | `/` | 产品用途、种子样例、开始入口 |
 | 追踪台 | `/app` | 种子概览、当前任务、最近工作台、旧 CSV 入口 |
-| 工作台 | `/app/sessions/{id}` | 流向树、待补事项、台账、三个补录表单 |
+| 工作台 | `/app/sessions/{id}` | 流向树、AI 草稿、待补事项、台账、三个补录表单 |
 | 影响范围报告 | `/app/sessions/{id}/report` | 指标、逐批表、断点、打印 |
 | CSV / Markdown | `/app/sessions/{id}/report.csv`、`.md` | 与页面同源的导出 |
 | 记录列表 | `/app/records` | 工作台与旧版记录 |
-| AI 助手 | `/app/assistant` | 文本 → 字段草稿，用户确认 |
+| 旧版 AI 助手 | `/app/assistant` | 旧 CSV 字段草稿；新版追踪台在工作台内带目标表单 |
 | 模型设置 | `/app/settings/ai` | OpenAI 兼容配置、Key 掩码、测试连接 |
 | 个人主页 / 设置 | `/app/me`、`/app/settings` | 本机身份与偏好 |
 | 帮助 | `/help` | 数据位置、失败恢复、作者 |
 
 ## AI 边界
 
-助手通过 OpenAI 兼容的 `/chat/completions` 提取旧版 CSV 字段候选，每条标“待确认”；保存仍走原表单校验。未配置、鉴权失败、限流、超时或 JSON 不合法时保留原文，用户可手填继续；不用本地规则假装 AI。Key 以 Fernet 密文本机保存，页面只显示末四位。真实模型连接需要用户自己的 Key 验证，CI 不调用第三方模型。
+新版追踪台的 AI 入口支持原料、混批、成品去向三张表单。模型只按白名单提取候选，草稿存本机；带入表单后每个字段仍可手改，提交时必须勾选“我已核对”，服务端再校验草稿类型、确认标记和 `base_revision`。旧版 CSV 字段入口保留在 `/app/assistant`。未配置、鉴权失败、限流、超时或 JSON 不合法时保留原文，用户可手填继续；不用本地规则假装 AI。Key 以 Fernet 密文本机保存，页面只显示末四位。CI 不调用第三方模型；v0.1.4 的 UI 证据使用本地 OpenAI 兼容测试桩，报告里明确标注“不是语言模型”，没有把它写成真实模型输出。
 
 ## 工程与验证
 
@@ -67,6 +69,7 @@ FastAPI + Jinja + SQLite + SQLAlchemy + Alembic + Pydantic + Typer，Python ≥3
 
 ```powershell
 uv run ruff check .
+uv run mypy batch_tag
 uv run pytest
 uv run alembic upgrade head
 ```
@@ -74,32 +77,32 @@ uv run alembic upgrade head
 本机验证状态：
 
 - `ruff` 通过。
-- `pytest` 24/24 通过，覆盖种子追踪、未知批号、空台账、补录、revision 409、报告导出和旧 CSV 兼容。
-- 16 张 Edge + Playwright 真实浏览器截图，桌面 1280、手机 390、窄屏 360、390×520；全部无页面横向溢出。截图是 CSS 视口下的桌面浏览器证据，不是实体手机或真实用户。
-- 实际导出 4 份文件：种子 CSV/Markdown、完整链路 CSV/Markdown，均在 `assets/evidence/`。
-- v0.1.3 的 CI、tag 和 Release 由本次交付提交生成，不在本地自测阶段预填结论。
+- `mypy batch_tag` 通过，20 个源文件无问题；CI 的 `Package mypy` 步骤跑同一条命令。
+- `pytest` 29/29 通过，覆盖种子追踪、未知批号、空台账、补录、revision 409、报告导出、旧 CSV 兼容，以及 AI 草稿三张表单映射、确认拦截、类型/工作台不匹配和 AI 草稿下的 409。
+- 12 张 Edge + Playwright 真实浏览器截图，桌面 1280、手机 390；全部无页面横向溢出。截图是浏览器视口证据，不是实体手机或真实用户。
+- 实际导出 2 份 v0.1.4 文件：AI 走完的 `R-AI-UI-01 → M-AI-UI-01 → F-AI-UI-01 → ORD-AI-UI-01` 链路 CSV/Markdown，均在 `assets/evidence/`。
+- 设置页截图覆盖“未配置 → 保存 → 测试连接 → 刷新后仍保留 Key 掩码”，手机 390 单列无横向溢出。
+- v0.1.4 的 CI、tag 和 Release 由本次交付提交生成，不在本地自测阶段预填结论。
 
 ## 已知边界
 
 - 本地单机版，无多用户登录；身份与偏好存 `data/settings.json`。
 - 样例是合成种子台账；真实用户试用、真实客户批次和收费假设尚未验证。
 - 未接文件上传；旧版 CSV 入口只保留兼容。
-- AI 助手仍面向旧 CSV 字段，新工作台表单以手工补录为准。
-- 真实模型连接、弱网、实体手机键盘展开均未实测。
+- AI 字段提取的 UI 证据使用本地 OpenAI 兼容测试桩；外部真实模型、弱网、实体手机键盘展开均未实测。
+- 测试桩不是语言模型，只能证明字段映射、确认、保存和 409 链路；换成真实 OpenAI 兼容服务后仍需重新验收抽取质量。
 
 ## 界面证据
 
 以下截图由 Edge + Playwright 在本地实跑生成；桌面和手机均为浏览器视口，不代表实体设备。
 
-![追踪台 1280](assets/shots/batch-tag-v0.1.3-workbench-1280.png)
+![AI 原料草稿 1280](assets/shots/batch-tag-v0.1.4-ai-raw-draft-1280.png)
 
-![已核实工作台 1280](assets/shots/batch-tag-v0.1.3-session-verified-1280.png)
+![AI 走完的完整链路 1280](assets/shots/batch-tag-v0.1.4-ai-complete-1280.png)
 
-![部分记录工作台 390](assets/shots/batch-tag-v0.1.3-session-partial-390.png)
+![模型设置手机 390](assets/shots/batch-tag-v0.1.4-settings-390.png)
 
-![影响范围报告 1280](assets/shots/batch-tag-v0.1.3-report-seed-1280.png)
-
-完整清单见 `docs/UI-EVIDENCE.md` 和 `assets/evidence/batch-tag-v0.1.3-ui.json`。
+完整清单见 `docs/UI-EVIDENCE-v0.1.4.md` 和 `assets/evidence/batch-tag-v0.1.4-ui.json`。
 
 ## 许可
 

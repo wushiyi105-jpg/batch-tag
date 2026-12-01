@@ -10,3 +10,6 @@ data/settings.json
 dist/
 build/
 screenshots/
+data/*.log
+data/settings*.json
+data/.settings.key

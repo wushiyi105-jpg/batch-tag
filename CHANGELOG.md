@@ -1,5 +1,17 @@
 # 变更记录
 
+## 0.1.4 · 2026-12-01
+
+- 新增新版追踪台 AI 草稿：`/app/sessions/{id}/assistant` 接收原文和目标表单（原料/混批/成品去向），按白名单提取候选并保存草稿。
+- 草稿带入对应表单：原料、混批、去向三张表单预填；每条字段仍可手改，未自动提交。
+- 新增显式确认：草稿表单必须勾选“我已核对 AI 草稿字段”，服务端校验 `draft_id`、所属工作台、目标类型和 `confirm_ai`；缺确认、跨工作台或类型不符返回 400。
+- 保留 revision 冲突：AI 草稿提交仍带 `base_revision`；旧页面提交返回 409，不覆盖新数据。
+- 新增 `TRACE_TARGETS` 白名单、`generate_trace_draft()`、`prompts/batch-tag_trace_extract.md` 和 `BATCH_TAG_SETTINGS` 隔离设置文件；`generate_draft()` 会过滤不属于当前目标表单的 `missing` 项。
+- 新增包级 mypy：`mypy>=1.11,<2` dev 依赖、`uv run mypy batch_tag` 通过，CI 增加 `Package mypy` 步骤。
+- 新增 12 张 Edge + Playwright 截图（设置页桌面/手机、AI 三张表单草稿、确认拦截、409、完整链路）和 2 份实际导出。
+- 测试从 24 条扩到 29 条：新增 AI 目标映射、确认拦截、类型/工作台不匹配、缺失过滤、AI 草稿下 409。
+- 边界：UI 证据使用本地 OpenAI 兼容测试桩，不是语言模型；没有外部生产 Key，未伪称真实模型抽取质量。
+
 ## 0.1.3 · 2026-11-30
 
 - 工作台从“单次 CSV 清单”升级为完整批次追踪：原料批次 → 混批 → 成品 → 出货去向。
