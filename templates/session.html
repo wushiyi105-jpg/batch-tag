@@ -178,6 +178,27 @@
     </div>
   </section>
 
+  <section class="pad review-entry">
+    <div class="section-head">
+      <div><span class="eyebrow">AI 复核</span><h2>批次影响判断与处置备忘录</h2></div>
+      <span class="pill {{ 'bad' if report and report.status != 'complete' else 'good' }}">{{ report.status_label if report else '待选批号' }}</span>
+    </div>
+    <div class="review-entry-grid">
+      <div>
+        <p class="lede">让模型读取当前批号的混批、成品和去向，给出风险判断、可定位解释，并起草一份可编辑的处置备忘录；不直接改台账。</p>
+        <ul class="review-list">
+          <li>有断点时先列断点，再汇总可放行/待补范围。</li>
+          <li>判断和解释保留来源与待核实项，便于人工复核。</li>
+          <li>生成的备忘录可保存、导出 Markdown，失败时保留原记录。</li>
+        </ul>
+      </div>
+      <div class="actionline stack">
+        <a class="btn" href="/app/sessions/{{ rec.id }}/review{% if query %}?lot={{ query|urlencode }}{% endif %}">打开 AI 复核</a>
+        <a class="btn ghost" href="/app/sessions/{{ rec.id }}/review?new=1{% if query %}&lot={{ query|urlencode }}{% endif %}">重新发起</a>
+      </div>
+    </div>
+  </section>
+
   <section class="pad entry-panel">
     <div class="section-head"><div><span class="eyebrow">补录入口</span><h2>把断点补成可核实的链路</h2></div><span class="muted">每次提交都会校验 revision，旧页面不会覆盖新数据。</span></div>
     <div class="entry-grid">

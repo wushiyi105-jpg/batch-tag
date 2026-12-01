@@ -1,6 +1,6 @@
 [project]
 name = "batch-tag"
-version = "0.1.4"
+version = "0.1.5"
 description = "批次流向：登记原料、混批、成品与出货去向，从一个批号追到影响范围并补录断点。"
 readme = "README.md"
 requires-python = ">=3.10"

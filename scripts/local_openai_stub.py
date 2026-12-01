@@ -50,6 +50,78 @@ def _fields_for(text: str) -> dict[str, str]:
     return fields
 
 
+def _review_response(system: str, payload: dict) -> dict | None:
+    """Deterministic review responses for UI/flow evidence; not a model."""
+    if "批次复核规划器" in system:
+        history = payload.get("history") or []
+        last = history[-1] if history else {}
+        if last.get("tool") == "trace_context":
+            count = ((last.get("result") or {}).get("counts") or {}).get("breakpoint_count", 0)
+            action = "breakpoints" if count else "finish"
+        elif last.get("tool") == "breakpoints":
+            action = "disposition_basis"
+        else:
+            action = "finish"
+        return {"action": action, "args": {}, "reason": f"根据 {last.get('tool')} 的真实返回继续"}
+    if "批次影响判断" in system:
+        context = payload.get("context") or {}
+        finished = (context.get("finished") or [{}])[0]
+        lot = finished.get("id", "成品")
+        qty = finished.get("qty", "?")
+        unit = finished.get("unit", "")
+        return {
+            "severity": "high",
+            "categories": ["去向未登记"],
+            "rationale": f"{lot} 已产出 {qty} {unit}，但出货单号为空，不能直接放行。",
+            "citations": [
+                {"source": f"breakpoint:{lot}.message", "label": "断点原文"},
+                {"source": f"finished:{lot}.dispatch_status", "label": "成品状态"},
+                {"source": "tool:1", "label": "首步摘要"},
+            ],
+            "uncertainties": [],
+        }
+    if "批次影响解释" in system:
+        context = payload.get("context") or {}
+        finished = (context.get("finished") or [{}])[0]
+        lot = finished.get("id", "成品")
+        qty = finished.get("qty", "?")
+        unit = finished.get("unit", "")
+        return {
+            "summary": "链路能走到成品，但去向未登记；先补齐出货单号和客户，再确认是否放行。",
+            "points": [
+                f"受影响成品为 {lot}，产量 {qty} {unit}。",
+                "当前已登记的出货去向为 0 个，断点 1 个。",
+            ],
+            "citations": [
+                {"source": f"finished:{lot}.qty", "label": "产量"},
+                {"source": "metric:去向断点", "label": "断点数"},
+            ],
+            "uncertainty": "",
+        }
+    if "批次处置备忘录" in system:
+        context = payload.get("context") or {}
+        finished = (context.get("finished") or [{}])[0]
+        lot = finished.get("id", "成品")
+        qty = finished.get("qty", "?")
+        unit = finished.get("unit", "")
+        raw = (context.get("raw") or {}).get("id", "原料批号")
+        return {
+            "title": f"{lot} 批次处置备忘录",
+            "body": (
+                f"一、追溯对象：{raw}，受影响成品 {lot}。\n"
+                f"二、影响范围：{lot} 共 {qty} {unit}，已登记出货 0，未出货 {qty} {unit}。\n"
+                "三、判断：风险高；成品已产出但去向未登记，不能直接放行。\n"
+                "四、处置建议：先阻断该成品放行，补齐出货单号、客户和数量；由仓库与客服核对后再确认。\n"
+                "五、待核实：出货单号、客户和实际出货数量。"
+            ),
+            "citations": [
+                {"source": f"finished:{lot}.qty", "label": "产量"},
+                {"source": "dispatch:D-261123-02.order", "label": "出货单号"},
+            ],
+        }
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "BatchTagLocalStub/0.0"
     log_path: Path | None = None
@@ -60,6 +132,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload = json.loads(raw.decode("utf-8"))
             messages = payload.get("messages") or []
+            system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
             user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
         except (json.JSONDecodeError, AttributeError):
             self.send_error(400, "bad json")
@@ -67,7 +140,14 @@ class Handler(BaseHTTPRequestHandler):
         if "只回复 ok" in user:
             content = "ok"
         else:
-            content = json.dumps({"fields": _fields_for(user), "missing": [], "notes": []}, ensure_ascii=False)
+            try:
+                review = _review_response(system, json.loads(user))
+            except (json.JSONDecodeError, AttributeError):
+                review = None
+            content = json.dumps(
+                review if review is not None else {"fields": _fields_for(user), "missing": [], "notes": []},
+                ensure_ascii=False,
+            )
         body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")

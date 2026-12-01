@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -17,6 +18,7 @@ from fastapi.templating import Jinja2Templates
 from batch_tag.adapters.db import RevisionConflict, init_db, store
 from batch_tag.adapters.model_api import OpenAICompatibleClient
 from batch_tag.app.assistant import generate_draft, generate_trace_draft
+from batch_tag.app.review import ReviewError, run_review
 from batch_tag.app.service import apply_dispatch, apply_lot, apply_run, create_session, execute, result_for, trace_for
 from batch_tag.domain.reconcile import DomainError
 from batch_tag.domain.trace import empty_state, outstanding, seed_state
@@ -152,6 +154,69 @@ def _draft_from_query(request: Request) -> dict[str, Any] | None:
 def _draft_values(request: Request) -> dict[str, str]:
     draft = _draft_from_query(request)
     return draft["fields"] if draft else {}
+
+
+def _latest_review(session_id: str) -> dict[str, Any] | None:
+    for item in store.list("batch-review", 100):
+        if item.get("session_id") == session_id:
+            return store.get(item["id"])
+    return None
+
+
+def _review_view(request: Request, rec: dict[str, Any], review: dict[str, Any] | None,
+                 *, error: str = "", saved: bool = False, status_code: int = 200,
+                 query: str = "") -> HTMLResponse:
+    effective_query = str(query or (review or {}).get("result", {}).get("query")
+                        or rec.get("result", {}).get("query") or "")
+    return TEMPLATES.TemplateResponse(request, "review.html", {
+        "rec": rec,
+        "review": review,
+        "ai": settings_store.ai_view(),
+        "error": error,
+        "saved": saved,
+        "query": effective_query,
+    }, status_code=status_code)
+
+
+def _review_markdown(review: dict[str, Any]) -> str:
+    result = review["result"]
+    lines = [
+        f"# {result['memo']['title']}",
+        "",
+        f"- 原工作台：`{result['session_id']}`",
+        f"- 追踪批号：`{result['query']}`",
+        f"- 源 revision：{result['source_revision']}",
+        f"- 复核时间：{result['created_at'][:19].replace('T', ' ')}",
+        f"- 模型：{result.get('model_label') or '未标注'}",
+        "",
+        result["memo"]["body"],
+        "",
+        "## 判断",
+        "",
+        result["judgment"]["rationale"],
+        "",
+    ]
+    for item in result["judgment"].get("uncertainties", []):
+        lines.append(f"- 待核实：{item}")
+    if result["judgment"].get("citations"):
+        lines += ["", "### 判断依据", ""]
+        for item in result["judgment"]["citations"]:
+            lines.append(f"- {item['label']}：{item['value']}（`{item['source']}`）")
+    lines += ["", "## 解释", "", result["explanation"]["summary"], ""]
+    for item in result["explanation"].get("points", []):
+        lines.append(f"- {item}")
+    if result["explanation"].get("uncertainty"):
+        lines += ["", f"待核实：{result['explanation']['uncertainty']}"]
+    if result["explanation"].get("citations"):
+        lines += ["", "### 解释依据", ""]
+        for item in result["explanation"]["citations"]:
+            lines.append(f"- {item['label']}：{item['value']}（`{item['source']}`）")
+    lines += ["", "## 工具轨迹", ""]
+    for step in result.get("tool_trace", []):
+        status = f"失败：{step['error']}" if step.get("error") else step.get("summary", "")
+        lines.append(f"{step['step']}. `{step['tool']}` — {status}")
+    lines += ["", f"停止原因：`{result['stop_reason']}`", ""]
+    return "\n".join(lines)
 
 
 def _after_action(record_id: str, request: Request, mutate: Callable[[dict[str, Any], Any], dict[str, Any]],
@@ -313,6 +378,102 @@ async def add_dispatch_route(request: Request, record_id: str):
     return _after_action(record_id, request,
                          lambda state, form: apply_dispatch(state, dict(form), str(form.get("dispatch_id") or "")),
                          lambda form: str(form.get("lot_query") or ""))
+
+
+@app.get("/app/sessions/{record_id}/review", response_class=HTMLResponse)
+def review_page(request: Request, record_id: str):
+    rec = _session(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    existing = None if request.query_params.get("new") == "1" else _latest_review(record_id)
+    query = (request.query_params.get("lot") or rec.get("result", {}).get("query")
+             or _first_lot(_state(rec))).strip()
+    if existing is None and not query:
+        return _review_view(request, rec, None, error="先录原料批号，再发起 AI 复核。", status_code=400)
+    return _review_view(request, rec, existing, query=query)
+
+
+@app.post("/app/sessions/{record_id}/review")
+def review_run(request: Request, record_id: str, confirm_send: str = Form(""), lot: str = Form("")):
+    rec = _session(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"message": "工作台不存在"}, status_code=404)
+    if confirm_send != "1":
+        return _review_view(request, rec, None, error="请先勾选确认发送范围，再让模型复核。", status_code=400)
+    config = settings_store.ai_config()
+    if config is None:
+        return _review_view(
+            request, rec, None,
+            error="尚未保存完整的 Base URL、模型名和 Key；请先到模型设置，或继续手工核对。",
+        )
+    state = _state(rec)
+    query = (lot or rec.get("result", {}).get("query") or _first_lot(state)).strip()
+    if not query:
+        return _review_view(request, rec, None, error="先录原料批号，再发起 AI 复核。", status_code=400)
+    try:
+        result = result_for(state, query)
+        review = run_review(
+            result, build_trace_model_client(config), record_id,
+            source_revision=int((rec.get("fields") or {}).get("revision", 1)),
+            model_label=config["model"],
+        )
+    except (ModelError, ReviewError, DomainError) as exc:
+        message = exc.message if isinstance(exc, ModelError) else str(exc)
+        return _review_view(request, rec, None, error=message, status_code=400)
+    review_id = uuid4().hex[:12]
+    store.save("batch-review", "draft", {"session_id": record_id, "revision": 1}, review, review_id)
+    return RedirectResponse(f"/app/reviews/{review_id}", status_code=303)
+
+
+@app.get("/app/reviews/{review_id}.md", response_class=PlainTextResponse)
+def review_markdown(review_id: str):
+    review = store.get(review_id)
+    if review is None or review["kind"] != "batch-review":
+        return PlainTextResponse("AI 复核记录不存在", status_code=404)
+    return PlainTextResponse(_review_markdown(review), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{review_id}.md"'})
+
+
+@app.get("/app/reviews/{review_id}", response_class=HTMLResponse)
+def review_detail(request: Request, review_id: str, saved: int = 0):
+    review = store.get(review_id)
+    if review is None or review["kind"] != "batch-review":
+        return PlainTextResponse("AI 复核记录不存在", status_code=404)
+    rec = _session(str(review["result"].get("session_id", "")))
+    if rec is None:
+        return PlainTextResponse("原工作台不存在", status_code=404)
+    return _review_view(request, rec, review, saved=bool(saved))
+
+
+@app.post("/app/reviews/{review_id}/memo")
+def save_memo(request: Request, review_id: str, memo_body: str = Form(""), expected_revision: int = Form(...)):
+    review = store.get(review_id)
+    if review is None or review["kind"] != "batch-review":
+        return PlainTextResponse("AI 复核记录不存在", status_code=404)
+    body = memo_body.strip()
+    if not body:
+        return PlainTextResponse("处置备忘录不能为空", status_code=400)
+    result = review["result"]
+    result["memo"]["body"] = body[:6000]
+    result["memo"]["edited_at"] = datetime.now(timezone.utc).isoformat()
+    result["revision"] = int(result.get("revision", 1)) + 1
+    try:
+        store.update(review_id, expected_revision, "draft", review["fields"], result)
+    except RevisionConflict as exc:
+        current = store.get(review_id)
+        if current is None or current["kind"] != "batch-review":
+            return PlainTextResponse("AI 复核记录不存在", status_code=404)
+        rec = _session(str(current["result"].get("session_id", "")))
+        if rec is None:
+            return PlainTextResponse("原工作台不存在", status_code=404)
+        # 不覆盖已保存版本；把本次编辑挂回当前 revision，用户可直接再次保存。
+        current["result"]["memo"]["body"] = body[:6000]
+        return _review_view(
+            request, rec, current,
+            error=f"{exc}；你刚才的编辑已保留，可直接再次保存。",
+            status_code=409,
+        )
+    return RedirectResponse(f"/app/reviews/{review_id}?saved=1", status_code=303)
 
 
 @app.get("/app/sessions/{record_id}/report", response_class=HTMLResponse)

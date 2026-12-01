@@ -295,3 +295,63 @@ pre.inline{margin:0;white-space:pre-wrap;font:12px/1.5 ui-monospace,Consolas,mon
   @page{size:A4 landscape;margin:10mm}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto;transition:none!important;animation:none!important}}
+
+/* Batch Tag v0.1.5 AI review */
+.review-shell{max-width:1120px;margin:0 auto;padding-bottom:40px}
+.review-hero{padding-bottom:18px}
+.review-entry{margin-top:18px;border-top:1px solid var(--line)}
+.review-entry-grid{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:22px;align-items:start}
+.review-entry-grid .lede{margin:0 0 8px}
+.review-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:18px auto 24px;max-width:1000px;padding:0 24px}
+.review-summary .metric{padding:12px 0;border-right:1px solid var(--line)}
+.review-summary .metric:last-child{border-right:0}
+.review-summary .metric b{font-size:22px}
+.review-consent{margin-top:8px}
+.review-table{width:100%;border-collapse:collapse;font-size:12px}
+.review-table th,.review-table td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px 7px;overflow-wrap:anywhere}
+.review-table th{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.review-table tr.badrow td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.review-table code{font-size:11px;overflow-wrap:anywhere}
+.review-table pre{white-space:pre-wrap;margin:4px 0 0;font-size:11px;max-height:240px;overflow:auto}
+.review-table.citations td:nth-child(1){width:24%}
+.review-table.citations td:nth-child(3){width:34%}
+.review-list{margin:8px 0 0;padding-left:20px}
+.review-list li{margin:5px 0}
+.review-shell .cardhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.review-shell .cardhead h2,.review-shell .cardhead h3{margin:0 0 6px}
+.review-shell .notice ul{margin:6px 0 0;padding-left:18px}
+.review-shell textarea{min-height:260px;resize:vertical}
+.review-shell input[readonly]{background:color-mix(in srgb,var(--line) 18%,transparent)}
+@media(max-width:760px){
+  .review-entry-grid{grid-template-columns:1fr}
+  .review-summary{grid-template-columns:1fr 1fr;padding:0 16px}
+  .review-summary .metric:nth-child(2n){border-right:0}
+  .review-summary .metric{border-bottom:1px solid var(--line)}
+  .review-shell .grid.two{grid-template-columns:1fr;padding:0 16px}
+  .review-shell .review-table thead{display:none}
+  .review-shell .review-table tr{display:block;border-bottom:1px solid var(--line);padding:7px 0}
+  .review-shell .review-table td{display:grid;grid-template-columns:80px minmax(0,1fr);gap:8px;border:0;padding:4px 0}
+  .review-shell .review-table td::before{content:attr(data-label);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .review-shell .review-table.citations td:nth-child(n){width:auto}
+}
+
+.review-shell .grid.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.review-shell .grid.two>*{min-width:0}
+.review-shell .card{min-width:0}
+
+.review-table.citations{table-layout:fixed}
+.review-table.citations td,.review-table.citations th{word-break:break-word}
+.review-table.citations code{word-break:break-all}
+@media(max-width:760px){
+  .review-shell .grid.two{grid-template-columns:1fr}
+  .review-shell .review-table.trace td{display:block}
+  .review-shell .review-table.trace td::before{display:block;margin-bottom:3px}
+  .review-shell .review-table.trace pre{max-width:100%}
+}
+
+.review-shell .citation-list{display:grid;gap:6px;margin-top:10px}
+.review-shell .citation-row{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--line)}
+.review-shell .citation-row>div{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.review-shell .citation-row b{font-size:10px;letter-spacing:.05em;color:var(--muted);text-transform:uppercase}
+.review-shell .citation-row span{font-size:12px;overflow-wrap:anywhere}
+.review-shell .citation-row code{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
