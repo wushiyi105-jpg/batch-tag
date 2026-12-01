@@ -82,7 +82,7 @@ uv run alembic upgrade head
 - 12 张 Edge + Playwright 真实浏览器截图，桌面 1280、手机 390；全部无页面横向溢出。截图是浏览器视口证据，不是实体手机或真实用户。
 - 实际导出 2 份 v0.1.4 文件：AI 走完的 `R-AI-UI-01 → M-AI-UI-01 → F-AI-UI-01 → ORD-AI-UI-01` 链路 CSV/Markdown，均在 `assets/evidence/`。
 - 设置页截图覆盖“未配置 → 保存 → 测试连接 → 刷新后仍保留 Key 掩码”，手机 390 单列无横向溢出。
-- v0.1.4 的 CI、tag 和 Release 由本次交付提交生成，不在本地自测阶段预填结论。
+- v0.1.4 已发布：tag object `cdcc396`、target `ae08d74`，master CI `46651084620`、tag CI `46651689162` 均 success；Release `464783043` 的 10 个资产下载复算 0 不一致，详见 `docs/RELEASE-EVIDENCE-v0.1.4.md`。
 
 ## 已知边界
 
