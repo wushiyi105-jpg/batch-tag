@@ -3,11 +3,12 @@
 模型只读应用层整理过的批号、混批、成品和去向摘要。数量、断点和可放行范围
 由领域层计算；工具不接受任意 SQL、文件路径或未登记动作。
 """
+
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -124,19 +125,24 @@ def build_context(result: dict[str, Any], *, include_notes: bool = False) -> dic
     raw = _raw_view(trace.get("raw"))
     runs = []
     for run in trace.get("runs", []):
-        runs.append({
-            "id": str(run.get("id", "")),
-            "date": str(run.get("date", "")),
-            "inputs": [
-                {"lot": str(item.get("lot", "")), "qty": _display_number(_number(item.get("qty"))),
-                 "unit": str(item.get("unit", ""))}
-                for item in run.get("inputs", [])
-            ],
-            "output_lot": str(run.get("output_lot", "")),
-            "output_item": str(run.get("output_item", "")),
-            "output_qty": _display_number(_number(run.get("output_qty"))),
-            "output_unit": str(run.get("output_unit", "")),
-        })
+        runs.append(
+            {
+                "id": str(run.get("id", "")),
+                "date": str(run.get("date", "")),
+                "inputs": [
+                    {
+                        "lot": str(item.get("lot", "")),
+                        "qty": _display_number(_number(item.get("qty"))),
+                        "unit": str(item.get("unit", "")),
+                    }
+                    for item in run.get("inputs", [])
+                ],
+                "output_lot": str(run.get("output_lot", "")),
+                "output_item": str(run.get("output_item", "")),
+                "output_qty": _display_number(_number(run.get("output_qty"))),
+                "output_unit": str(run.get("output_unit", "")),
+            }
+        )
     finished = [_finished_view(item) for item in trace.get("finished", [])]
     dispatches = [_dispatch_view(line) for line in trace.get("dispatches", [])]
     breakpoints = [
@@ -149,8 +155,7 @@ def build_context(result: dict[str, Any], *, include_notes: bool = False) -> dic
         for item in trace.get("breakpoints", [])
     ]
     metrics = [
-        {"label": str(item.get("label", "")), "value": str(item.get("value", ""))}
-        for item in result.get("metrics", [])
+        {"label": str(item.get("label", "")), "value": str(item.get("value", ""))} for item in result.get("metrics", [])
     ]
     context = {
         "query": str(result.get("query", "")),
@@ -188,8 +193,7 @@ def _tool_trace_context(context: dict[str, Any]) -> dict[str, Any]:
         "metrics": context["metrics"],
         "raw": context["raw"],
         "quick_summary": (
-            f"批号 {context['query']}：{counts['finished_count']} 个成品，"
-            f"{counts['breakpoint_count']} 个去向断点。"
+            f"批号 {context['query']}：{counts['finished_count']} 个成品，{counts['breakpoint_count']} 个去向断点。"
         ),
     }
 
@@ -223,9 +227,16 @@ def _disposition_basis(context: dict[str, Any]) -> dict[str, Any]:
         shipped = min(qty, sum(_number(line["qty"]) for line in finished["dispatches"] if line["order"]))
         unshipped = max(0.0, qty - shipped)
         unit = finished["unit"]
-        bucket = units.setdefault(unit, {
-            "unit": unit, "finished": 0.0, "shipped": 0.0, "unshipped": 0.0, "lots": 0,
-        })
+        bucket = units.setdefault(
+            unit,
+            {
+                "unit": unit,
+                "finished": 0.0,
+                "shipped": 0.0,
+                "unshipped": 0.0,
+                "lots": 0,
+            },
+        )
         bucket["finished"] += qty
         bucket["shipped"] += shipped
         bucket["unshipped"] += unshipped
@@ -233,9 +244,14 @@ def _disposition_basis(context: dict[str, Any]) -> dict[str, Any]:
         customers.update(finished["customers"])
         orders.update(finished["orders"])
         item = {
-            "id": finished["id"], "item": finished["item"], "qty": finished["qty"], "unit": unit,
-            "shipped": _display_number(shipped), "unshipped": _display_number(unshipped),
-            "dispatch_status": finished["dispatch_status"], "status_label": finished["status_label"],
+            "id": finished["id"],
+            "item": finished["item"],
+            "qty": finished["qty"],
+            "unit": unit,
+            "shipped": _display_number(shipped),
+            "unshipped": _display_number(unshipped),
+            "dispatch_status": finished["dispatch_status"],
+            "status_label": finished["status_label"],
         }
         if finished["dispatch_status"] == "complete":
             ready.append(item)
@@ -243,19 +259,18 @@ def _disposition_basis(context: dict[str, Any]) -> dict[str, Any]:
             blocked.append(item)
     unit_rows = []
     for bucket in sorted(units.values(), key=lambda item: item["unit"]):
-        unit_rows.append({
-            "unit": bucket["unit"],
-            "finished": _display_number(bucket["finished"]),
-            "shipped": _display_number(bucket["shipped"]),
-            "unshipped": _display_number(bucket["unshipped"]),
-            "lots": bucket["lots"],
-        })
+        unit_rows.append(
+            {
+                "unit": bucket["unit"],
+                "finished": _display_number(bucket["finished"]),
+                "shipped": _display_number(bucket["shipped"]),
+                "unshipped": _display_number(bucket["unshipped"]),
+                "lots": bucket["lots"],
+            }
+        )
     breakpoint_lots = sorted({item["lot"] for item in context["breakpoints"]})
     release_ready = bool(ready) and not context["breakpoints"] and not blocked
-    summary = (
-        f"可放行成品 {len(ready)} 个，待补断点成品 {len(blocked)} 个，"
-        f"去向断点 {len(context['breakpoints'])} 个。"
-    )
+    summary = f"可放行成品 {len(ready)} 个，待补断点成品 {len(blocked)} 个，去向断点 {len(context['breakpoints'])} 个。"
     return {
         "units": unit_rows,
         "ready_lots": ready,
@@ -353,7 +368,9 @@ def _resolve_source(context: dict[str, Any], history: list[dict[str, Any]], sour
 
 
 def _normalize_citations(
-    context: dict[str, Any], history: list[dict[str, Any]], raw: list[Citation],
+    context: dict[str, Any],
+    history: list[dict[str, Any]],
+    raw: list[Citation],
 ) -> tuple[list[dict[str, str]], list[str]]:
     citations: list[dict[str, str]] = []
     dropped: list[str] = []
@@ -378,9 +395,7 @@ def _parse_judgment(payload: dict[str, Any], context: dict[str, Any], history: l
     except ValidationError as exc:
         raise ReviewError(f"模型判断字段不符合约定：{exc.errors()[0].get('msg', '校验失败')}") from None
     citations, dropped = _normalize_citations(context, history, judgment.citations)
-    uncertainties = [str(item)[:400] for item in judgment.uncertainties] + [
-        f"来源未定位：{item}" for item in dropped
-    ]
+    uncertainties = [str(item)[:400] for item in judgment.uncertainties] + [f"来源未定位：{item}" for item in dropped]
     breakpoint_count = int(context["counts"]["breakpoint_count"])
     if breakpoint_count and not any("断点" in item for item in uncertainties):
         uncertainties.append(f"{breakpoint_count} 个去向断点尚未补齐，相关成品未计入可放行范围")
@@ -394,7 +409,9 @@ def _parse_judgment(payload: dict[str, Any], context: dict[str, Any], history: l
 
 
 def _parse_explanation(
-    payload: dict[str, Any], context: dict[str, Any], history: list[dict[str, Any]],
+    payload: dict[str, Any],
+    context: dict[str, Any],
+    history: list[dict[str, Any]],
 ) -> dict[str, Any]:
     try:
         explanation = Explanation.model_validate(payload)
@@ -416,7 +433,9 @@ def _parse_explanation(
 
 
 def _parse_memo(
-    payload: dict[str, Any], context: dict[str, Any], history: list[dict[str, Any]],
+    payload: dict[str, Any],
+    context: dict[str, Any],
+    history: list[dict[str, Any]],
 ) -> dict[str, Any]:
     try:
         memo = Memo.model_validate(payload)
@@ -430,11 +449,10 @@ def _parse_memo(
     pending_notice = ""
     if breakpoint_count:
         pending_notice = (
-            f"待核实：本批仍有 {breakpoint_count} 个去向断点未补齐，"
-            "相关成品未计入可放行范围；请补齐后再确认处置。"
+            f"待核实：本批仍有 {breakpoint_count} 个去向断点未补齐，相关成品未计入可放行范围；请补齐后再确认处置。"
         )
         if pending_notice not in body:
-            body = (body[:MAX_TEXT - len(pending_notice) - 2].rstrip() + "\n\n" + pending_notice).strip()
+            body = (body[: MAX_TEXT - len(pending_notice) - 2].rstrip() + "\n\n" + pending_notice).strip()
     return {
         "title": memo.title,
         "body": body,
@@ -454,13 +472,21 @@ def run_review(
     model_label: str = "",
     *,
     include_notes: bool = False,
+    tool_executor: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
+    tool_call = tool_executor or execute_tool
+
     context = build_context(result, include_notes=include_notes)
-    first = execute_tool("trace_context", {}, context)
-    history: list[dict[str, Any]] = [{
-        "step": 1, "tool": "trace_context", "args": {},
-        "summary": first["quick_summary"], "result": first,
-    }]
+    first = tool_call("trace_context", {}, context)
+    history: list[dict[str, Any]] = [
+        {
+            "step": 1,
+            "tool": "trace_context",
+            "args": {},
+            "summary": first["quick_summary"],
+            "result": first,
+        }
+    ]
     stop_reason = "step_limit"
     for step_no in range(2, MAX_STEPS + 1):
         try:
@@ -473,10 +499,15 @@ def run_review(
             break
         if decision.action == "finish":
             stop_reason = "finished"
-            history.append({
-                "step": step_no, "tool": "finish", "args": {},
-                "summary": decision.reason or "模型判断资料已足够，结束规划", "result": {},
-            })
+            history.append(
+                {
+                    "step": step_no,
+                    "tool": "finish",
+                    "args": {},
+                    "summary": decision.reason or "模型判断资料已足够，结束规划",
+                    "result": {},
+                }
+            )
             break
         key = (decision.action, json.dumps(decision.args, ensure_ascii=False, sort_keys=True))
         if any(
@@ -485,25 +516,39 @@ def run_review(
             for item in history
         ):
             stop_reason = "duplicate_action"
-            history.append({
-                "step": step_no, "tool": decision.action, "args": decision.args,
-                "error": "重复调用同一工具和参数，已停止", "summary": "重复动作，已停止",
-            })
+            history.append(
+                {
+                    "step": step_no,
+                    "tool": decision.action,
+                    "args": decision.args,
+                    "error": "重复调用同一工具和参数，已停止",
+                    "summary": "重复动作，已停止",
+                }
+            )
             break
         try:
-            tool_result = execute_tool(decision.action, decision.args, context)
+            tool_result = tool_call(decision.action, decision.args, context)
         except ReviewError as exc:
             stop_reason = "tool_error"
-            history.append({
-                "step": step_no, "tool": decision.action, "args": decision.args,
-                "error": str(exc), "summary": f"工具失败：{exc}",
-            })
+            history.append(
+                {
+                    "step": step_no,
+                    "tool": decision.action,
+                    "args": decision.args,
+                    "error": str(exc),
+                    "summary": f"工具失败：{exc}",
+                }
+            )
             continue
-        history.append({
-            "step": step_no, "tool": decision.action, "args": decision.args,
-            "summary": str(tool_result.get("summary") or "工具返回结果"),
-            "result": tool_result,
-        })
+        history.append(
+            {
+                "step": step_no,
+                "tool": decision.action,
+                "args": decision.args,
+                "summary": str(tool_result.get("summary") or "工具返回结果"),
+                "result": tool_result,
+            }
+        )
         stop_reason = "max_steps"
     if stop_reason == "step_limit":
         stop_reason = "max_steps"
@@ -512,7 +557,10 @@ def run_review(
     explanation = _parse_explanation(client.explain_trace(context, history, judgment), context, history)
     memo = _parse_memo(client.generate_memo(context, history, judgment, explanation), context, history)
     severity_label = {
-        "none": "无风险", "low": "低", "medium": "中", "high": "高",
+        "none": "无风险",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
     }.get(judgment["severity"], judgment["severity"])
     return {
         "mode": "trace-review",
@@ -542,6 +590,14 @@ def run_review(
 
 
 __all__ = [
-    "ALLOWED_TOOLS", "Citation", "Explanation", "Judgment", "Memo", "PlanDecision",
-    "ReviewError", "build_context", "execute_tool", "run_review",
+    "ALLOWED_TOOLS",
+    "Citation",
+    "Explanation",
+    "Judgment",
+    "Memo",
+    "PlanDecision",
+    "ReviewError",
+    "build_context",
+    "execute_tool",
+    "run_review",
 ]

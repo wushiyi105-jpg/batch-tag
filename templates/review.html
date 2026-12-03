@@ -35,7 +35,7 @@
       <p class="muted">不发送备注、供应商原文、模型 Key、设置和原始表单。模型供应商由你在模型设置里填写。</p>
       <form method="post" action="/app/sessions/{{ rec.id }}/review">
         <input type="hidden" name="lot" value="{{ query }}">
-        <label class="checkline"><input type="checkbox" name="confirm_send" value="1" required> 我已核对发送范围，同意让模型读取这些业务字段</label>
+        <label class="checkline"><input type="hidden" name="config_fingerprint" value="{{ config_fingerprint() }}"><input type="checkbox" name="confirm_send" value="1" required> 我已核对发送范围，同意让模型读取这些业务字段</label>
         <div class="actionline">
           <button class="btn" type="submit">开始 AI 复核</button>
           <a class="btn ghost" href="/app/sessions/{{ rec.id }}{% if query %}?lot={{ query|urlencode }}{% endif %}">继续手工核对</a>

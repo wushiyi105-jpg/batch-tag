@@ -9,6 +9,11 @@ from batch_tag.iface import web
 from batch_tag.iface.settings_store import SettingsStore
 
 
+def _fp() -> str:
+    from batch_tag.iface import web
+    return web.review_task.config_fingerprint(web.settings_store.ai_config() or {})
+
+
 class ReviewModel:
     def __init__(self):
         self.plan_calls = []
@@ -130,11 +135,11 @@ def test_review_flow_memo_save_export_and_stale_conflict(tmp_path, monkeypatch):
 
     started = client.post(
         f"/app/sessions/{sid}/review",
-        data={"lot": "R-261121-C", "confirm_send": "1"},
+        data={"lot": "R-261121-C", "confirm_send": "1", "config_fingerprint": _fp()},
         follow_redirects=False,
     )
     assert started.status_code == 303, started.text
-    review_id = re.search(r"/app/reviews/([0-9a-f]+)", started.headers["location"]).group(1)
+    review_id = re.search(r"/app/reviews/([^/]+)", started.headers["location"]).group(1)
     page = client.get(f"/app/reviews/{review_id}")
     assert page.status_code == 200
     assert "去向未登记" in page.text

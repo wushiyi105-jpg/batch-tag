@@ -78,7 +78,7 @@ Batch Tag 的 AI 复核面向“一个原料批号已经产出了哪些成品、
 - 本机未运行 Docker；workflow 只有 `test` job。
 - 不把“批次自检”写成“审核通过”，不标“可复验”。
 
-## 任务生命周期（v0.1.6）
+## 任务生命周期（v0.1.7）
 
 - 复核任务存 `review_tasks` 表；每次模型或工具调用成功即写检查点，中断后从第一个未完成调用继续，已完成步骤不重复执行。
 - 状态：running → paused / cancelled / stale / config_changed / done；取消后不再发起模型调用。
