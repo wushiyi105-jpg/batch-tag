@@ -17,8 +17,9 @@ from fastapi.templating import Jinja2Templates
 
 from batch_tag.adapters.db import RevisionConflict, init_db, store
 from batch_tag.adapters.model_api import OpenAICompatibleClient
+from batch_tag.app import review_task
 from batch_tag.app.assistant import generate_draft, generate_trace_draft
-from batch_tag.app.review import ReviewError, run_review
+from batch_tag.app.review import ReviewError
 from batch_tag.app.service import apply_dispatch, apply_lot, apply_run, create_session, execute, result_for, trace_for
 from batch_tag.domain.reconcile import DomainError
 from batch_tag.domain.trace import empty_state, outstanding, seed_state
@@ -411,18 +412,113 @@ def review_run(request: Request, record_id: str, confirm_send: str = Form(""), l
     if not query:
         return _review_view(request, rec, None, error="先录原料批号，再发起 AI 复核。", status_code=400)
     try:
-        result = result_for(state, query)
-        review = run_review(
-            result, build_trace_model_client(config), record_id,
-            source_revision=int((rec.get("fields") or {}).get("revision", 1)),
-            model_label=config["model"],
-        )
+        source_revision = int((rec.get("fields") or {}).get("revision", 1))
+        token = f"{record_id}:{source_revision}:{query}"
+        task = review_task.new_task(rec, config, f"review:{token}", str(source_revision))
+        task["options"] = {"query": query}
+        task["source_revision"] = source_revision
+        task, _created = review_task.create_task(task)
+        if task["status"] != "done":
+            task = _drive_task(task, rec, config)
+        if task["status"] != "done":
+            return RedirectResponse(f"/app/review-tasks/{task['task_id']}", status_code=303)
+        return RedirectResponse(f"/app/reviews/{_save_completed_review(task)}", status_code=303)
     except (ModelError, ReviewError, DomainError) as exc:
         message = exc.message if isinstance(exc, ModelError) else str(exc)
         return _review_view(request, rec, None, error=message, status_code=400)
+
+
+def _drive_task(state: dict[str, Any], rec: dict[str, Any], config: dict[str, str]) -> dict[str, Any]:
+    def save(st: dict[str, Any], expected: int) -> None:
+        review_task.save_task(st, expected)
+
+    query = str(state.get("options", {}).get("query") or "")
+    st = _state(rec)
+    run = {"id": state["run_id"], "result": result_for(st, query), "fields": rec.get("fields") or {}}
+    state = review_task.drive(state, run, build_trace_model_client(config), config, save)
+    expected = int(state["version"])
+    state["version"] = expected + 1
+    review_task.save_task(state, expected)
+    return state
+
+
+def _save_completed_review(state: dict[str, Any]) -> str:
+    if state.get("review_id"):
+        return str(state["review_id"])
+    review = dict(state.get("result") or {})
     review_id = uuid4().hex[:12]
-    store.save("batch-review", "draft", {"session_id": record_id, "revision": 1}, review, review_id)
-    return RedirectResponse(f"/app/reviews/{review_id}", status_code=303)
+    store.save(
+        "batch-review", "draft",
+        {"source_record_id": state["run_id"], "revision": 1},
+        review, review_id,
+    )
+    expected = int(state["version"])
+    state["version"] = expected + 1
+    state["review_id"] = review_id
+    review_task.save_task(state, expected)
+    return review_id
+
+
+@app.get("/app/review-tasks/{task_id}", response_class=HTMLResponse)
+def review_task_page(request: Request, task_id: str):
+    state = review_task.get_task(task_id)
+    if state is None:
+        return PlainTextResponse("复核任务不存在", status_code=404)
+    return TEMPLATES.TemplateResponse(request, "review_task.html", {"task": state})
+
+
+@app.post("/app/review-tasks/{task_id}/advance")
+def review_task_advance(task_id: str):
+    state = review_task.get_task(task_id)
+    if state is None:
+        return RedirectResponse("/app/records", status_code=303)
+    rec = _session(str(state["run_id"]))
+    config = settings_store.ai_config()
+    if rec is None or config is None:
+        return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+    if state["status"] == "done":
+        return RedirectResponse(f"/app/reviews/{_save_completed_review(state)}", status_code=303)
+    try:
+        state = _drive_task(state, rec, config)
+    except review_task.TaskConflict:
+        state = review_task.get_task(task_id) or state
+    if state["status"] == "done":
+        return RedirectResponse(f"/app/reviews/{_save_completed_review(state)}", status_code=303)
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+
+
+@app.post("/app/review-tasks/{task_id}/cancel")
+def review_task_cancel(task_id: str):
+    state = review_task.get_task(task_id)
+    if state is not None and state["status"] in ("running", "paused", "failed"):
+        try:
+            review_task.cancel_task(state, int(state["version"]))
+        except review_task.TaskConflict:
+            pass
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+
+
+@app.post("/app/review-tasks/{task_id}/reconfirm")
+def review_task_reconfirm(task_id: str):
+    state = review_task.get_task(task_id)
+    if state is None:
+        return RedirectResponse("/app/records", status_code=303)
+    config = settings_store.ai_config()
+    if config is None:
+        return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+    state["status"] = "running"
+    state["config_fingerprint"] = review_task.config_fingerprint(config)
+    state["destination"] = review_task.destination_label(config)
+    state["model_label"] = config["model"]
+    state["deadline_at"] = (datetime.now(timezone.utc) + review_task.TASK_TTL).isoformat()
+    state["last_error"] = ""
+    review_task.save_task(state, int(state["version"]))
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+
+
+@app.post("/app/review-tasks/{task_id}/resume")
+def review_task_resume(task_id: str):
+    return review_task_advance(task_id)
 
 
 @app.get("/app/reviews/{review_id}.md", response_class=PlainTextResponse)
@@ -683,3 +779,6 @@ def delete_ai_key():
 @app.get("/help", response_class=HTMLResponse)
 def help_page(request: Request):
     return TEMPLATES.TemplateResponse(request, "help.html", {})
+
+
+
