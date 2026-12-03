@@ -72,8 +72,11 @@ class CleanModel(ReviewModel):
 
     def judge_trace(self, context, history):
         return {
-            "severity": "low", "categories": ["信息完整"], "rationale": "链路完整。",
-            "citations": [{"source": "summary", "label": "摘要"}], "uncertainties": [],
+            "severity": "low",
+            "categories": ["信息完整"],
+            "rationale": "链路完整。",
+            "citations": [{"source": "summary", "label": "摘要"}],
+            "uncertainties": [],
         }
 
     def explain_trace(self, context, history, judgment):
@@ -174,19 +177,65 @@ def test_review_flow_memo_save_export_and_stale_conflict(tmp_path, monkeypatch):
     assert "breakpoint:F-261122-CAKE.message" in markdown.text
 
 
-def test_same_planner_branches_on_real_tool_result():
-    broken = ReviewModel()
-    review = run_review(result_for(seed_state(), "R-261121-C"), broken, "sid-broken", 1, "fake")
-    assert broken.plan_calls == ["trace_context", "breakpoints", "disposition_basis"]
-    assert review["stop_reason"] == "finished"
-    assert review["tool_trace"][1]["result"]["count"] == 1
-    assert review["breakpoint_count"] == 1
+class FeedbackModel(ReviewModel):
+    """同一批号里按首步计数和断点工具错误改选动作。"""
 
-    clean = CleanModel()
-    review = run_review(result_for(seed_state(), "R-261120-A"), clean, "sid-clean", 1, "fake")
-    assert clean.plan_calls == ["trace_context"]
-    assert review["stop_reason"] == "finished"
-    assert review["breakpoint_count"] == 0
+    def plan_trace(self, context, history):
+        self.plan_calls.append(history[-1]["tool"])
+        last = history[-1]
+        if last["tool"] == "trace_context":
+            count = int((last.get("result") or {}).get("counts", {}).get("breakpoint_count", 0))
+            if count > 0:
+                return {"action": "breakpoints", "args": {}, "reason": "读到断点，读明细"}
+            return {"action": "finish", "args": {}, "reason": "工具返回无断点，结束"}
+        if last["tool"] == "breakpoints":
+            if last.get("error"):
+                return {"action": "disposition_basis", "args": {}, "reason": "断点明细读取失败，改看处置依据"}
+            count = int((last.get("result") or {}).get("count", 0))
+            if count > 0:
+                return {"action": "disposition_basis", "args": {}, "reason": "按断点汇总处置范围"}
+            return {"action": "finish", "args": {}, "reason": "工具返回无断点，结束"}
+        return {"action": "finish", "args": {}, "reason": "资料足够"}
+
+
+def test_same_planner_branches_on_controlled_tool_result(monkeypatch):
+    import batch_tag.app.review as review_mod
+
+    result = result_for(seed_state(), "R-261121-C")
+    real = review_mod.execute_tool
+    mode = {"value": "dirty"}
+
+    def controlled(name, args, context):
+        if name == "trace_context":
+            out = real(name, args, context)
+            if mode["value"] == "clean":
+                out["counts"] = {**out["counts"], "breakpoint_count": 0}
+            return out
+        if name == "breakpoints":
+            if mode["value"] == "error":
+                raise review_mod.ReviewError("断点清单暂时不可读")
+            if mode["value"] == "clean":
+                return {"items": [], "count": 0, "summary": "没有去向断点，链路已完整登记"}
+        return real(name, args, context)
+
+    monkeypatch.setattr(review_mod, "execute_tool", controlled)
+    model = FeedbackModel()
+
+    dirty = run_review(result, model, "sid", 1, "fake")
+    assert dirty["tool_trace"][0]["result"]["counts"]["breakpoint_count"] > 0
+    assert dirty["tool_trace"][1]["tool"] == "breakpoints"
+    assert dirty["tool_trace"][2]["tool"] == "disposition_basis"
+
+    mode["value"] = "clean"
+    clean = run_review(result, model, "sid", 1, "fake")
+    assert clean["tool_trace"][0]["result"]["counts"]["breakpoint_count"] == 0
+    assert clean["tool_trace"][1]["tool"] == "finish"
+
+    mode["value"] = "error"
+    failed = run_review(result, model, "sid", 1, "fake")
+    assert failed["tool_trace"][1]["tool"] == "breakpoints"
+    assert "不可读" in failed["tool_trace"][1]["error"]
+    assert failed["tool_trace"][2]["tool"] == "disposition_basis"
 
 
 def test_unresolved_citation_becomes_uncertainty():
