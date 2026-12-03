@@ -7,10 +7,12 @@ from batch_tag.app.service import result_for
 from batch_tag.domain.trace import seed_state
 from batch_tag.iface import web
 from batch_tag.iface.settings_store import SettingsStore
+from batch_tag.ports.model_client import ModelError
 
 
 def _fp() -> str:
     from batch_tag.iface import web
+
     return web.review_task.config_fingerprint(web.settings_store.ai_config() or {})
 
 
@@ -149,6 +151,15 @@ def test_review_flow_memo_save_export_and_stale_conflict(tmp_path, monkeypatch):
     assert "断点 F-261122-CAKE · message" in page.text
     assert "48 个" in page.text
     assert model.plan_calls == ["trace_context", "breakpoints", "disposition_basis"]
+    from batch_tag.app import review_task
+
+    task = review_task.get_task(review_id.removeprefix("review-"))
+    assert task is not None
+    tool_entries = [item for item in task["journal"] if item["kind"].startswith("tool:")]
+    assert tool_entries
+    assert all(item["meta"]["tool"] == item["kind"].removeprefix("tool:") for item in tool_entries)
+    assert all(item["meta"]["source_revision"] == 1 for item in tool_entries)
+    assert all(item["meta"]["args"] for item in tool_entries)
     assert model.histories[0][-1]["result"]["counts"]["breakpoint_count"] == 1
     assert model.histories[1][-1]["result"]["count"] == 1
     assert "待核实：本批仍有 1 个去向断点" in page.text
@@ -248,3 +259,37 @@ def test_unresolved_citation_becomes_uncertainty():
     review = run_review(result_for(seed_state(), "R-261121-C"), model, "sid", 1, "fake")
     assert review["judgment"]["citations"] == []
     assert any("来源未定位" in item for item in review["judgment"]["uncertainties"])
+
+
+class FlakyReviewModel(ReviewModel):
+    def __init__(self):
+        super().__init__()
+        self.failed = False
+
+    def plan_trace(self, context, history):
+        if not self.failed:
+            self.failed = True
+            raise ModelError("timeout", "模型请求超时")
+        return super().plan_trace(context, history)
+
+
+def test_web_resume_from_paused_completes_from_checkpoint(tmp_path, monkeypatch):
+    model = FlakyReviewModel()
+    client = _setup(tmp_path, monkeypatch, model)
+    sid = _sample_session(client)
+    started = client.post(
+        f"/app/sessions/{sid}/review",
+        data={"lot": "R-261121-C", "confirm_send": "1", "config_fingerprint": _fp()},
+        follow_redirects=False,
+    )
+    assert started.status_code == 303
+    task_url = started.headers["location"]
+    assert "/app/review-tasks/" in task_url
+    paused = client.get(task_url)
+    assert paused.status_code == 200
+    assert "复核已暂停，可恢复" in paused.text
+
+    resumed = client.post(f"{task_url}/resume", follow_redirects=False)
+    assert resumed.status_code == 303
+    assert "/app/reviews/" in resumed.headers["location"]
+    assert model.failed is True
