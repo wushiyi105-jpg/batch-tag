@@ -288,8 +288,10 @@ def test_web_resume_from_paused_completes_from_checkpoint(tmp_path, monkeypatch)
     paused = client.get(task_url)
     assert paused.status_code == 200
     assert "复核已暂停，可恢复" in paused.text
+    action = re.search(r'<form method="post" action="([^"]+/resume)">', paused.text)
+    assert action is not None, "暂停页必须把恢复按钮指向 /resume"
 
-    resumed = client.post(f"{task_url}/resume", follow_redirects=False)
+    resumed = client.post(action.group(1), follow_redirects=False)
     assert resumed.status_code == 303
     assert "/app/reviews/" in resumed.headers["location"]
     assert model.failed is True
