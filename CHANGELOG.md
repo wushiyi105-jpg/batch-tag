@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.1.10 · 2026-12-04
+
+- D2：`claim_attempt` 增加显式执行者 owner，不再继承数据库快照中的 `lease_owner`；A 持租约且模型请求阻塞时，B 从数据库重载后推进必须抛 `TaskConflict` 且零模型请求。
+- 覆盖租约到期接管、模型失败释放、取消、旧 owner 回写拒绝与 attempts 连续占用上限；执行者令牌只留在进程内，不写入持久化 payload。
+- `uv run --locked pytest -q tests/test_lease_concurrency.py`：4 passed；全量 pytest、ruff、mypy 通过。
+
 ## 0.1.9 · 2026-12-03
 
 - D1 任务页暂停/失败表单改为提交 `/resume`，advance 在暂停态先做恢复状态转换，按钮不再静默无效。

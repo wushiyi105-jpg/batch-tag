@@ -119,6 +119,9 @@ def get_task(task_id: str) -> dict[str, Any] | None:
 
 
 def save_task(state: dict[str, Any], expected: int) -> None:
+    # 执行者身份只属于本次 drive 调用，不能从数据库里的 lease_owner 继承；
+    # 否则第二个进程重新读库后就能冒充原持有者续租。
+    execution_owner = str(state.get("_execution_owner") or state.get("lease_owner", "") or "")
     with SessionLocal.begin() as db:
         latest = db.execute(
             select(Record.result).where(Record.id == state["task_id"], Record.kind == TASK_KIND)
@@ -130,12 +133,13 @@ def save_task(state: dict[str, Any], expected: int) -> None:
                 state.get("status") == "running"
                 and lease_until > now()
                 and lease_owner
-                and lease_owner != str(state.get("lease_owner") or "")
+                and lease_owner != execution_owner
             ):
                 raise TaskConflict(state["task_id"])
         if state.get("status") != "running":
             state.pop("lease_owner", None)
             state.pop("lease_until", None)
+        payload = {key: value for key, value in state.items() if key != "_execution_owner"}
         changed = db.execute(
             update(Record)
             .where(
@@ -143,7 +147,7 @@ def save_task(state: dict[str, Any], expected: int) -> None:
                 Record.kind == TASK_KIND,
                 Record.result["version"].as_integer() == expected,
             )
-            .values(result=state, status=state["status"], updated_at=datetime.now(timezone.utc))
+            .values(result=payload, status=state["status"], updated_at=datetime.now(timezone.utc))
         )
         if changed.rowcount != 1:  # type: ignore[attr-defined]
             raise TaskConflict(state["task_id"])
@@ -173,11 +177,16 @@ def cancel_task(state: dict[str, Any], expected: int) -> dict[str, Any]:
     return state
 
 
-def claim_attempt(state: dict[str, Any], checkpoint: Callable[[dict[str, Any], int], None]) -> None:
+def claim_attempt(
+    state: dict[str, Any],
+    checkpoint: Callable[[dict[str, Any], int], None],
+    owner: str = "",
+) -> None:
     """在发起模型调用前占住这一次执行权和 attempt。
 
     读取数据库中的最新任务，而不是只看当前进程里的 state：另一请求取消、另一
-    worker 已推进或租约已过期，都不能再发起新的供应商调用。
+    worker 已推进或租约已过期，都不能再发起新的供应商调用。owner 是本次执行者
+    的独立令牌；传入后不再信任数据库快照里的 lease_owner。
     """
     latest = get_task(state["task_id"])
     if latest is None or latest.get("status") != "running":
@@ -198,14 +207,15 @@ def claim_attempt(state: dict[str, Any], checkpoint: Callable[[dict[str, Any], i
     old = int(state["version"])
     current_owner = str(latest.get("lease_owner") or "")
     active = str(latest.get("lease_until") or "") > now()
-    if active and current_owner and current_owner != str(state.get("lease_owner") or ""):
+    execution_owner = owner or str(state.get("lease_owner") or "")
+    if active and current_owner and current_owner != execution_owner:
         raise TaskConflict(state["task_id"])
-    owner = current_owner if active else uuid4().hex
+    lease_owner = current_owner if active else (execution_owner or uuid4().hex)
     lease_until = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
     candidate = dict(state)
     candidate["attempts"] = attempts + 1
     candidate["version"] = old + 1
-    candidate["lease_owner"] = owner
+    candidate["lease_owner"] = lease_owner
     candidate["lease_until"] = lease_until
     # 租约 CAS：只有旧版本仍未到期（或已过期）时才允许抢占，避免两个进程先后
     # 读到同一版本后都发出模型请求。checkpoint 参数仅为兼容旧调用签名。
@@ -220,13 +230,14 @@ def claim_attempt(state: dict[str, Any], checkpoint: Callable[[dict[str, Any], i
                     "json_extract(result, '$.version') = :old AND "
                     "(coalesce(json_extract(result, '$.lease_until'), '') <= :now "
                     "OR json_extract(result, '$.lease_owner') = :owner)"
-                ).bindparams(old=old, now=now(), owner=owner),
+                ).bindparams(old=old, now=now(), owner=lease_owner),
             )
             .values(result=candidate, status=candidate["status"])
         )
         if claimed.rowcount != 1:  # type: ignore[attr-defined]
             raise TaskConflict(state["task_id"])
     state.update(candidate)
+    state["_execution_owner"] = lease_owner
 
 
 def _replay(
@@ -333,6 +344,8 @@ def drive(
         state["last_error"] = "任务超过 15 分钟预算；可恢复后继续"
         return state
     state["cursor"] = 0
+    execution_owner = uuid4().hex
+    state["_execution_owner"] = execution_owner
 
     def save() -> None:
         old = int(state["version"])
@@ -340,7 +353,7 @@ def drive(
         checkpoint(state, old)
 
     def claim() -> None:
-        claim_attempt(state, checkpoint)
+        claim_attempt(state, checkpoint, owner=execution_owner)
 
     with _lock(state["task_id"]):
         try:
